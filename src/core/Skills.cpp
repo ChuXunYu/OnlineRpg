@@ -10,7 +10,7 @@ static std::mt19937 gen(rd());
 // ===== NormalAttack 实现 =====
 
 NormalAttack::NormalAttack() {
-    m_name = "Normal Attack";
+    m_name = "NormalAttack";
     m_description = "Basic attack";
     m_manaCost = 0;
     m_cooldown = 0;
@@ -29,7 +29,7 @@ std::string NormalAttack::execute(ICharacter& caster, ICharacter& target) {
 // ===== HeavyStrike 实现 =====
 
 HeavyStrike::HeavyStrike() {
-    m_name = "Heavy Strike";
+    m_name = "HeavyStrike";
     m_description = "Powerful strike consuming rage";
     m_manaCost = 10;
     m_cooldown = 0;
@@ -54,7 +54,7 @@ std::string HeavyStrike::execute(ICharacter& caster, ICharacter& target) {
 // ===== DefensiveStance 实现 =====
 
 DefensiveStance::DefensiveStance() {
-    m_name = "Defensive Stance";
+    m_name = "DefensiveStance";
     m_description = "Heal and boost defense";
     m_manaCost = 15;
     m_cooldown = 0;
@@ -101,8 +101,8 @@ std::string Fireball::execute(ICharacter& caster, ICharacter& target) {
 // ===== FrostNova 实现 =====
 
 FrostNova::FrostNova() {
-    m_name = "Frost Nova";
-    m_description = "Freeze and damage enemy";
+    m_name = "FrostNova";
+    m_description = "Freeze enemies in an area";
     m_manaCost = 25;
     m_cooldown = 0;
 }
@@ -124,8 +124,8 @@ std::string FrostNova::execute(ICharacter& caster, ICharacter& target) {
 // ===== ArcaneShield 实现 =====
 
 ArcaneShield::ArcaneShield() {
-    m_name = "Arcane Shield";
-    m_description = "Create magical shield";
+    m_name = "ArcaneShield";
+    m_description = "Create a protective shield";
     m_manaCost = 30;
     m_cooldown = 0;
 }

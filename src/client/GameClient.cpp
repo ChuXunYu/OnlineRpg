@@ -60,19 +60,25 @@ void GameClient::run() {
         return;
     }
     
-    while (m_isRunning && m_isConnected) {
-        if (!m_isAuthenticated) {
-            showMainMenu();
-        } else if (m_inBattle && m_waitingForTurn) {
-            // 只在战斗中且轮到玩家时才显示战斗菜单
-            showBattleMenu();
-        } else if (!m_inBattle) {
-            // 不在战斗中，显示大厅菜单
-            showLobbyMenu();
-        } else {
-            // 在战斗中但不是玩家回合，等待
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    try {
+        while (m_isRunning && m_isConnected) {
+            if (!m_isAuthenticated) {
+                showMainMenu();
+            } else if (m_inBattle && m_waitingForTurn) {
+                // 只在战斗中且轮到玩家时才显示战斗菜单
+                showBattleMenu();
+            } else if (!m_inBattle) {
+                // 不在战斗中，显示大厅菜单
+                showLobbyMenu();
+            } else {
+                // 在战斗中但不是玩家回合，等待
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
         }
+    } catch (const std::exception& e) {
+        std::cerr << "主循环异常: " << e.what() << std::endl;
+    } catch (...) {
+        std::cerr << "主循环未知异常" << std::endl;
     }
 }
 
@@ -81,18 +87,28 @@ bool GameClient::sendMessage(const std::string& message) {
 }
 
 void GameClient::recvLoop() {
-    while (m_isRunning) {
-        std::string message = m_socket.recvLine();
-        if (message.empty()) {
-            if (m_isRunning) {
-                std::cerr << "\n连接已断开" << std::endl;
-                m_isConnected = false;
-                m_isRunning = false;
+    try {
+        while (m_isRunning) {
+            std::string message = m_socket.recvLine();
+            if (message.empty()) {
+                if (m_isRunning) {
+                    std::cerr << "\n连接已断开" << std::endl;
+                    m_isConnected = false;
+                    m_isRunning = false;
+                }
+                break;
             }
-            break;
+            
+            handleServerMessage(message);
         }
-        
-        handleServerMessage(message);
+    } catch (const std::exception& e) {
+        std::cerr << "\n接收线程异常: " << e.what() << std::endl;
+        m_isConnected = false;
+        m_isRunning = false;
+    } catch (...) {
+        std::cerr << "\n接收线程未知异常" << std::endl;
+        m_isConnected = false;
+        m_isRunning = false;
     }
 }
 
@@ -223,6 +239,12 @@ void GameClient::showLobbyMenu() {
     std::string input;
     showPrompt();
     std::getline(std::cin, input);
+    
+    // 检查状态是否在输入期间改变（例如收到战斗邀请被接受）
+    if (m_inBattle) {
+        return;  // 已进入战斗，不处理大厅输入
+    }
+    
     handleLobbyInput(input);
 }
 
@@ -234,6 +256,12 @@ void GameClient::showBattleMenu() {
     std::string input;
     showPrompt();
     std::getline(std::cin, input);
+    
+    // 检查状态是否在输入期间改变
+    if (!m_inBattle || !m_waitingForTurn) {
+        return;  // 状态已改变，不处理输入
+    }
+    
     handleBattleInput(input);
 }
 
