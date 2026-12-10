@@ -1,2 +1,9 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Keep shell scripts LF and PowerShell scripts CRLF
+*.sh text eol=lf
+*.ps1 text eol=crlf
+
+# Exclude vendored SQLite amalgamation from GitHub language statistics
+lib/** linguist-vendored
