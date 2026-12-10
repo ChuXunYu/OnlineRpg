@@ -1,0 +1,103 @@
+name: OnlineRpg Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: Package (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            os: ubuntu-latest
+            ext: ""
+            archive: tar.gz
+          - target: windows-x64
+            os: windows-latest
+            ext: ".exe"
+            archive: zip
+          - target: macos-arm64
+            os: macos-latest
+            ext: ""
+            archive: tar.gz
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure CMake
+        shell: bash
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build server, client, unit_tests
+        shell: bash
+        run: cmake --build build --config Release --parallel
+
+      - name: Run Unit Tests
+        shell: bash
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package Release Archive
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          EXT: ${{ matrix.ext }}
+          ARCHIVE: ${{ matrix.archive }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          PKG_NAME="OnlineRpg-${REF_NAME}-${TARGET}"
+          STAGE_DIR="dist/${PKG_NAME}"
+          mkdir -p "${STAGE_DIR}"
+
+          if [ -f "build/bin/Release/server${EXT}" ]; then
+            BIN_DIR="build/bin/Release"
+          else
+            BIN_DIR="build/bin"
+          fi
+
+          cp "${BIN_DIR}/server${EXT}" "${STAGE_DIR}/"
+          cp "${BIN_DIR}/client${EXT}" "${STAGE_DIR}/"
+          cp -r web "${STAGE_DIR}/web"
+          cp README.md "${STAGE_DIR}/README.md"
+
+          if [ "${ARCHIVE}" = "zip" ]; then
+            7z a -tzip "dist/${PKG_NAME}.zip" "./${STAGE_DIR}"
+          else
+            tar -czf "dist/${PKG_NAME}.tar.gz" -C dist "${PKG_NAME}"
+          fi
+
+      - name: Upload Package Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+
+  publish:
+    name: Publish GitHub Release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download All Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/*.zip
+            artifacts/*.tar.gz

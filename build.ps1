@@ -1,59 +1,51 @@
-# OnlineRpg 构建脚本 (Windows PowerShell)
-# 使用方法: .\build.ps1
+# OnlineRpg Windows 构建与测试脚本 (PowerShell)
+# 支持 Visual Studio (MSVC)、MinGW 和 Ninja
+
+param(
+    [ValidateSet("Release", "Debug")]
+    [string]$Config = "Release",
+    [switch]$Clean
+)
+
+$ErrorActionPreference = "Stop"
 
 Write-Host "================================================" -ForegroundColor Cyan
-Write-Host "  OnlineRpg Build Script (Windows)" -ForegroundColor Cyan
+Write-Host "  OnlineRpg v2.1 Build ($Config)" -ForegroundColor Cyan
 Write-Host "================================================" -ForegroundColor Cyan
-Write-Host ""
 
-# 检查 CMake 是否安装
 if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
-    Write-Host "[ERROR] CMake not found! Please install CMake first." -ForegroundColor Red
+    Write-Host "ERROR: CMake not found. Please install CMake and add it to PATH." -ForegroundColor Red
     exit 1
 }
 
-Write-Host "[INFO] CMake version:" -ForegroundColor Green
-cmake --version
-Write-Host ""
-
-# 创建 build 目录
-if (-not (Test-Path "build")) {
-    Write-Host "[INFO] Creating build directory..." -ForegroundColor Yellow
-    New-Item -ItemType Directory -Path "build" | Out-Null
+if ($Clean -and (Test-Path "build")) {
+    Write-Host "[0/3] Cleaning build directory..." -ForegroundColor Yellow
+    Remove-Item -Recurse -Force "build"
 }
 
-# 进入 build 目录
-Set-Location build
+Write-Host "[1/3] Configuring CMake..." -ForegroundColor Yellow
+cmake -B build -DCMAKE_BUILD_TYPE=$Config
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# 配置项目 (MinGW Makefiles 为单配置生成器，产物输出在 build\bin\)
-Write-Host "[INFO] Configuring project with CMake..." -ForegroundColor Yellow
-cmake .. -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
+Write-Host "[2/3] Building server, client, unit_tests..." -ForegroundColor Yellow
+cmake --build build --config $Config --parallel
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "[ERROR] CMake configuration failed!" -ForegroundColor Red
-    Set-Location ..
-    exit 1
-}
+Write-Host "[3/3] Running unit tests..." -ForegroundColor Yellow
+ctest --test-dir build -C $Config --output-on-failure
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host ""
-Write-Host "[INFO] Building project..." -ForegroundColor Yellow
-cmake --build .
-
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "[ERROR] Build failed!" -ForegroundColor Red
-    Set-Location ..
-    exit 1
+# 定位输出目录（MSVC 多配置在 build\bin\$Config，MinGW/Ninja 在 build\bin）
+$binDir = if (Test-Path "build\bin\$Config\server.exe") {
+    "build\bin\$Config"
+} else {
+    "build\bin"
 }
 
 Write-Host ""
-Write-Host "[SUCCESS] Build completed successfully!" -ForegroundColor Green
-Write-Host ""
-Write-Host "Executables are located in: build\bin\" -ForegroundColor Cyan
-Write-Host "  - server.exe" -ForegroundColor Cyan
-Write-Host "  - client.exe" -ForegroundColor Cyan
-Write-Host ""
-
-Set-Location ..
-
-Write-Host "To run the server: .\build\bin\server.exe" -ForegroundColor Yellow
-Write-Host "To run the client: .\build\bin\client.exe" -ForegroundColor Yellow
+Write-Host "================================================" -ForegroundColor Green
+Write-Host "  Build & Unit Tests Passed!" -ForegroundColor Green
+Write-Host "================================================" -ForegroundColor Green
+Write-Host "Start server : .\$binDir\server.exe 8888 data/game.db 8080" -ForegroundColor White
+Write-Host "Open Web UI  : http://127.0.0.1:8080" -ForegroundColor White
+Write-Host "Start client : .\$binDir\client.exe 127.0.0.1 8888" -ForegroundColor White
