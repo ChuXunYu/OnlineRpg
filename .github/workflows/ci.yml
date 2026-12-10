@@ -140,11 +140,7 @@ jobs:
 
       - name: JS Syntax & DOM Binding Check
 
-        run: |
-
-          node --check web/app.js
-
-          node -e "const fs=require('fs');const html=fs.readFileSync('web/index.html','utf8');const js=fs.readFileSync('web/app.js','utf8');const ids=new Set([...html.matchAll(/id=\"([^\"]+)\"/g)].map(m=>m[1]));const refs=new Set([...js.matchAll(/getElementById\(\s*['"](https://www.google.com/search?q=%5B%5E%27%22%5D%2B)['\"]\s*\)/g)].map(m=>m[1]));const miss=[...refs].filter(id=>!ids.has(id));if(miss.length){console.error('Missing IDs:',miss);process.exit(1);}"
+        run: node tests/web_e2e.js --check-only
 
       - name: Build Server
 
@@ -176,80 +172,6 @@ jobs:
 
           sleep 1
 
-          node - << 'EOF'
-
-          const { chromium } = require('playwright');
-
-          (async () => {
-
-            const browser = await chromium.launch();
-
-            const page = await browser.newPage();
-
-            const pageErrors = [];
-
-            const consoleErrors = [];
-
-            page.on('pageerror', e => pageErrors.push(e.message));
-
-            page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+          node tests/web_e2e.js
 
 
-
-            await page.goto('http://127.0.0.1:18080/', { waitUntil: 'networkidle' });
-
-            await page.waitForSelector('#ws-status-text');
-
-
-
-            // Register (auto-logs in and opens #lobby-view.active)
-
-            await page.locator('.auth-tab').nth(1).click();
-
-            await page.fill('#reg-username', 'ci_hero');
-
-            await page.fill('#reg-password', 'CiPass123!');
-
-            await page.locator('#register-form button[type="submit"]').click();
-
-            await page.waitForSelector('#lobby-view.active');
-
-
-
-            // Chat
-
-            await page.fill('#chat-input', 'Hello from Playwright CI!');
-
-            await page.locator('#chat-form button[type="submit"]').click();
-
-            await page.waitForFunction(() => document.querySelector('#chat-messages').innerText.includes('Hello from Playwright CI!'));
-
-
-
-            // Start PvE & Cast Skill (#skill-buttons button[data-skill-idx])
-
-            await page.locator('#dungeon-grid button').first().click();
-
-            await page.waitForSelector('#battle-view.active');
-
-            await page.locator('#skill-buttons button[data-skill-idx]:not(:disabled)').first().click();
-
-            await page.waitForTimeout(400);
-
-
-
-            await browser.close();
-
-            if (pageErrors.length || consoleErrors.length) {
-
-              console.error('Page errors:', pageErrors, 'Console errors:', consoleErrors);
-
-              process.exit(1);
-
-            }
-
-            console.log('Playwright E2E PASSED with 0 errors!');
-
-          })();
-
-          EOF
