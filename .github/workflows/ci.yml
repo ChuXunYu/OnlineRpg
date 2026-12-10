@@ -1,177 +1,99 @@
 name: OnlineRpg CI
 
-
-
 on:
-
   push:
-
     branches: [ main, "fix/**", "feat/**" ]
-
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
   pull_request:
-
     branches: [ main ]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  workflow_dispatch:
 
-
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-
   cross-platform-build:
-
     name: Build & Unit Tests (${{ matrix.name }})
-
     runs-on: ${{ matrix.os }}
-
     strategy:
-
       fail-fast: false
-
       matrix:
-
         include:
-
           - name: Ubuntu GCC
-
             os: ubuntu-latest
-
             cc: gcc
-
             cxx: g++
-
           - name: Ubuntu Clang
-
             os: ubuntu-latest
-
             cc: clang
-
             cxx: clang++
-
           - name: Windows MSVC
-
             os: windows-latest
-
             cc: ""
-
             cxx: ""
-
           - name: macOS AppleClang
-
             os: macos-latest
-
             cc: clang
-
             cxx: clang++
-
     steps:
-
       - uses: actions/checkout@v4
-
       - name: Configure CMake
-
         shell: bash
-
         env:
-
           CC: ${{ matrix.cc }}
-
           CXX: ${{ matrix.cxx }}
-
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
-
       - name: Build server, client, unit_tests
-
         shell: bash
-
         run: cmake --build build --config Release --parallel
-
       - name: Run Unit Tests
-
         shell: bash
-
         run: ctest --test-dir build -C Release --output-on-failure
 
-
-
   sanitizers-and-fuzz:
-
     name: Sanitizers (ASan+UBSan & TSan) + Stress/Fuzz
-
     runs-on: ubuntu-latest
-
     steps:
-
       - uses: actions/checkout@v4
-
       - name: Build & Test ASan+UBSan
-
         run: |
-
           cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -Werror"
-
           cmake --build build-asan --parallel
-
           ctest --test-dir build-asan --output-on-failure
-
           python3 tests/stress_and_fuzz.py --server ./build-asan/bin/server --label asan
-
       - name: Build & Test TSan
-
         run: |
-
           cmake -B build-tsan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer -Werror"
-
           cmake --build build-tsan --parallel
-
           setarch $(uname -m) -R ./build-tsan/bin/unit_tests
-
           python3 tests/stress_and_fuzz.py --prefix "setarch $(uname -m) -R" --server ./build-tsan/bin/server --label tsan
 
-
-
   web-ui-e2e:
-
     name: Web UI Real Chromium E2E (Playwright)
-
     runs-on: ubuntu-latest
-
     steps:
-
       - uses: actions/checkout@v4
-
       - name: JS Syntax & DOM Binding Check
-
         run: node tests/web_e2e.js --check-only
-
       - name: Build Server
-
         run: |
-
           cmake -B build -DCMAKE_BUILD_TYPE=Release
-
           cmake --build build --target server --parallel
-
       - name: Install Playwright Chromium
-
         run: |
-
           npm init -y
-
           npm install --no-save playwright
-
           npx playwright install chromium
-
       - name: Run Real Browser E2E
-
         run: |
-
           ./build/bin/server 18888 /tmp/e2e_ci.db 18080 &
-
           SERVER_PID=$!
-
           trap "kill -TERM $SERVER_PID 2>/dev/null || true; wait $SERVER_PID 2>/dev/null || true" EXIT
-
           sleep 1
-
           node tests/web_e2e.js
-
-
