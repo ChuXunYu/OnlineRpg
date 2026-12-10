@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OnlineRpg v2.1 — 艾尔德兰传说</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="bg-orb orb-1"></div>
+  <div class="bg-orb orb-2"></div>
+
+  <!-- Toast & PvP 邀请浮层 -->
+  <div id="toast-container" class="toast-container"></div>
+  <div id="invite-container" class="invite-container"></div>
+
+  <!-- ==================== 1. 登录 / 注册视图 ==================== -->
+  <section id="auth-view" class="view active">
+    <div class="auth-wrapper">
+      <header class="brand-header">
+        <div class="brand-emblem" aria-hidden="true">⚔</div>
+        <h1>艾尔德兰传说</h1>
+        <p class="brand-sub">ONLINE RPG v2.1 · 回合制冒险副本 &amp; 实时 PvP 竞技场</p>
+        <div id="ws-status-pill" class="status-pill connecting">
+          <span class="dot"></span>
+          <span id="ws-status-text">正在连接服务器...</span>
+        </div>
+      </header>
+
+      <div class="auth-card glass-panel">
+        <div class="auth-tabs">
+          <button class="auth-tab active" data-auth-tab="login">登录账号</button>
+          <button class="auth-tab" data-auth-tab="register">创建角色</button>
+        </div>
+
+        <!-- 登录表单 -->
+        <form id="login-form" class="auth-form active">
+          <div class="form-group">
+            <label for="login-username">冒险者名称</label>
+            <input id="login-username" type="text" placeholder="输入用户名" autocomplete="username" required />
+          </div>
+          <div class="form-group">
+            <label for="login-password">密码</label>
+            <input id="login-password" type="password" placeholder="输入密码" autocomplete="current-password" required />
+          </div>
+          <button type="submit" class="btn btn-gold btn-lg btn-block">踏入艾尔德兰大陆</button>
+        </form>
+
+        <!-- 注册表单 -->
+        <form id="register-form" class="auth-form">
+          <div class="form-row">
+            <div class="form-group">
+              <label for="reg-username">冒险者名称</label>
+              <input id="reg-username" type="text" placeholder="例如：Arthur" autocomplete="username" required />
+            </div>
+            <div class="form-group">
+              <label for="reg-password">密码</label>
+              <input id="reg-password" type="password" placeholder="设置登录密码" autocomplete="new-password" required />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>选择初始职业（新号赠送 60 金币 + 新手药水）</label>
+            <div id="class-grid" class="class-grid">
+              <div class="class-card selected" data-class="Warrior">
+                <div class="class-card-top">
+                  <span class="class-icon warrior-bg">🛡</span>
+                  <div>
+                    <div class="class-name">战士 <span>Warrior</span></div>
+                    <div class="class-role">怒气爆发 · 钢铁前排</div>
+                  </div>
+                </div>
+                <p class="class-passive">被动「钢铁意志」：血量低于35%时防御+30%</p>
+                <div class="mini-stats">
+                  <span>HP 160</span><span>ATK 16</span><span>DEF 12</span><span>SPD 8</span>
+                </div>
+              </div>
+
+              <div class="class-card" data-class="Mage">
+                <div class="class-card-top">
+                  <span class="class-icon mage-bg">🔥</span>
+                  <div>
+                    <div class="class-name">法师 <span>Mage</span></div>
+                    <div class="class-role">灼烧控场 · 奥术护盾</div>
+                  </div>
+                </div>
+                <p class="class-passive">被动「魔力涌动」：每回合自动回复 8 点 MP</p>
+                <div class="mini-stats">
+                  <span>HP 110</span><span>ATK 21</span><span>DEF 6</span><span>SPD 10</span>
+                </div>
+              </div>
+
+              <div class="class-card" data-class="Assassin">
+                <div class="class-card-top">
+                  <span class="class-icon assassin-bg">🗡</span>
+                  <div>
+                    <div class="class-name">刺客 <span>Assassin</span></div>
+                    <div class="class-role">毒刃暗影 · 连击终结</div>
+                  </div>
+                </div>
+                <p class="class-passive">高暴击 28% / 高闪避 18%，每回合自动回能</p>
+                <div class="mini-stats">
+                  <span>HP 120</span><span>ATK 19</span><span>DEF 7</span><span>SPD 14</span>
+                </div>
+              </div>
+
+              <div class="class-card" data-class="Paladin">
+                <div class="class-card-top">
+                  <span class="class-icon paladin-bg">✨</span>
+                  <div>
+                    <div class="class-name">圣骑士 <span>Paladin</span></div>
+                    <div class="class-role">圣光治疗 · 制裁眩晕</div>
+                  </div>
+                </div>
+                <p class="class-passive">被动「圣光庇护」：每次施放技能额外自愈</p>
+                <div class="mini-stats">
+                  <span>HP 150</span><span>ATK 15</span><span>DEF 11</span><span>SPD 9</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-gold btn-lg btn-block">创建角色并登录</button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 2. 冒险者大厅视图 ==================== -->
+  <section id="lobby-view" class="view">
+    <nav class="topbar glass-panel">
+      <div class="topbar-left">
+        <div class="topbar-logo">⚔ 艾尔德兰传说</div>
+        <div class="hero-pill">
+          <span id="nav-class-icon" class="hero-pill-icon">🛡</span>
+          <strong id="nav-username">-</strong>
+          <span id="nav-class-badge" class="badge badge-class">Warrior</span>
+          <span id="nav-level-badge" class="badge badge-level">Lv.1</span>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <div class="gold-pill">🪙 <span id="nav-gold">--</span> G</div>
+        <button id="btn-logout" class="btn btn-ghost btn-sm">登出</button>
+      </div>
+    </nav>
+
+    <main class="lobby-layout">
+      <!-- 左侧主功能区 -->
+      <div class="lobby-main">
+        <div class="nav-tabs glass-panel">
+          <button class="nav-tab active" data-lobby-tab="dungeons">🏰 PvE 冒险副本</button>
+          <button class="nav-tab" data-lobby-tab="profile">📜 角色档案</button>
+          <button class="nav-tab" data-lobby-tab="shop">🛒 冒险者商店</button>
+          <button class="nav-tab" data-lobby-tab="rank">🏆 英雄排行榜</button>
+        </div>
+
+        <!-- Tab 1: PvE 副本 -->
+        <div id="tab-dungeons" class="lobby-panel active">
+          <div class="panel-header">
+            <div>
+              <h2>PvE 冒险副本</h2>
+              <p>单人随时开启挑战，击败首领获取经验值、金币与升级成长。</p>
+            </div>
+            <button id="btn-refresh-dungeons" class="btn btn-ghost btn-sm">刷新</button>
+          </div>
+          <div id="dungeon-grid" class="dungeon-grid"></div>
+        </div>
+
+        <!-- Tab 2: 角色档案 -->
+        <div id="tab-profile" class="lobby-panel">
+          <div class="panel-header">
+            <div>
+              <h2>角色档案与装备</h2>
+              <p>实时同步服务端数据库属性、已装备神兵与职业技能。</p>
+            </div>
+            <button id="btn-refresh-profile" class="btn btn-ghost btn-sm">刷新档案</button>
+          </div>
+          <div id="profile-content" class="profile-layout"></div>
+        </div>
+
+        <!-- Tab 3: 冒险者商店 -->
+        <div id="tab-shop" class="lobby-panel">
+          <div class="panel-header">
+            <div>
+              <h2>冒险者商店</h2>
+              <p>购买生命/魔法药水备战，或购入武器防具自动装备提升战力。</p>
+            </div>
+            <div class="shop-gold-badge">当前金币：<strong id="shop-gold">--</strong> G</div>
+          </div>
+          <div id="shop-content" class="shop-grid"></div>
+        </div>
+
+        <!-- Tab 4: 排行榜 -->
+        <div id="tab-rank" class="lobby-panel">
+          <div class="panel-header">
+            <div>
+              <h2>英雄排行榜 Top 10</h2>
+              <p>按角色等级、胜场数与金币资产综合排名。</p>
+            </div>
+            <button id="btn-refresh-rank" class="btn btn-ghost btn-sm">刷新榜单</button>
+          </div>
+          <div id="rank-content" class="glass-panel rank-table-wrap"></div>
+        </div>
+      </div>
+
+      <!-- 右侧实时社交栏（永远不打断主操作） -->
+      <aside class="lobby-sidebar">
+        <div class="sidebar-card glass-panel">
+          <div class="sidebar-header">
+            <h3>👥 在线冒险者</h3>
+            <button id="btn-refresh-players" class="btn btn-ghost btn-xs">刷新</button>
+          </div>
+          <div id="online-players-list" class="player-list">
+            <div class="empty-hint">加载中...</div>
+          </div>
+        </div>
+
+        <div class="sidebar-card glass-panel chat-card">
+          <div class="sidebar-header">
+            <h3>💬 大厅酒馆聊天</h3>
+          </div>
+          <div id="chat-messages" class="chat-messages">
+            <div class="chat-system">欢迎来到艾尔德兰冒险者酒馆，祝你旗开得胜！</div>
+          </div>
+          <form id="chat-form" class="chat-input-bar">
+            <input id="chat-input" type="text" placeholder="输入聊天内容，按回车发送..." maxlength="200" />
+            <button type="submit" class="btn btn-gold btn-sm">发送</button>
+          </form>
+        </div>
+      </aside>
+    </main>
+  </section>
+
+  <!-- ==================== 3. 战斗竞技场视图 ==================== -->
+  <section id="battle-view" class="view">
+    <div class="battle-container">
+      <div class="battle-top-bar">
+        <div id="turn-banner" class="turn-banner waiting">准备开战...</div>
+      </div>
+
+      <!-- 双方角色舞台 -->
+      <div class="arena-stage">
+        <!-- 我方卡片 -->
+        <div id="hero-combatant" class="combatant-card glass-panel hero-side">
+          <div class="combatant-head">
+            <div id="bat-my-avatar" class="avatar-ring">🛡</div>
+            <div class="combatant-meta">
+              <div class="combatant-title">
+                <span id="bat-my-name">我方</span>
+                <span id="bat-my-lv" class="badge badge-level">Lv.1</span>
+              </div>
+              <div class="combatant-sub">
+                <span id="bat-my-class">Warrior</span>
+                <span id="bat-my-res" class="resource-pill"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="bar-group">
+            <div class="bar-label"><span>HP 生命</span><span id="bat-my-hp-text" class="num">0 / 0</span></div>
+            <div class="progress-track"><div id="bat-my-hp-bar" class="progress-fill hp-fill" style="width:100%"></div></div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-label"><span>MP 魔法</span><span id="bat-my-mp-text" class="num">0 / 0</span></div>
+            <div class="progress-track"><div id="bat-my-mp-bar" class="progress-fill mp-fill" style="width:100%"></div></div>
+          </div>
+          <div id="bat-my-tags" class="status-tags"></div>
+        </div>
+
+        <div class="vs-badge">VS</div>
+
+        <!-- 敌方卡片 -->
+        <div id="opp-combatant" class="combatant-card glass-panel opp-side">
+          <div class="combatant-head">
+            <div id="bat-opp-avatar" class="avatar-ring opp-ring">👹</div>
+            <div class="combatant-meta">
+              <div class="combatant-title">
+                <span id="bat-opp-name">对手</span>
+                <span id="bat-opp-lv" class="badge badge-boss">Lv.1</span>
+              </div>
+              <div class="combatant-sub">
+                <span id="bat-opp-class">Monster</span>
+                <span id="bat-opp-res" class="resource-pill opp-res"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="bar-group">
+            <div class="bar-label"><span>HP 生命</span><span id="bat-opp-hp-text" class="num">0 / 0</span></div>
+            <div class="progress-track"><div id="bat-opp-hp-bar" class="progress-fill opp-hp-fill" style="width:100%"></div></div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-label"><span>MP 魔法</span><span id="bat-opp-mp-text" class="num">0 / 0</span></div>
+            <div class="progress-track"><div id="bat-opp-mp-bar" class="progress-fill mp-fill" style="width:100%"></div></div>
+          </div>
+          <div id="bat-opp-tags" class="status-tags"></div>
+        </div>
+      </div>
+
+      <!-- 技能与药水行动栏 -->
+      <div class="action-deck glass-panel">
+        <div class="deck-header">
+          <span>⚡ 战斗指令（支持键盘快捷键 <code>0-3</code> 技能，<code>H</code> 红药，<code>M</code> 蓝药）</span>
+        </div>
+        <div class="deck-grid">
+          <div id="skill-buttons" class="skill-buttons"></div>
+          <div class="potion-buttons">
+            <button id="btn-hp-potion" class="action-btn potion-hp" type="button">
+              <span class="hotkey">H</span>
+              <span class="act-name">🧪 生命药水</span>
+              <span id="bat-hp-pot-count" class="act-meta">剩余 x0</span>
+            </button>
+            <button id="btn-mp-potion" class="action-btn potion-mp" type="button">
+              <span class="hotkey">M</span>
+              <span class="act-name">💧 魔法药水</span>
+              <span id="bat-mp-pot-count" class="act-meta">剩余 x0</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 实时战报日志 -->
+      <div class="battle-log-card glass-panel">
+        <div class="deck-header"><span>📜 实时战斗日志</span></div>
+        <div id="battle-log-feed" class="battle-log-feed"></div>
+      </div>
+    </div>
+
+    <!-- 战后结算弹窗 -->
+    <div id="battle-result-modal" class="modal-backdrop hidden">
+      <div class="modal-card glass-panel">
+        <div id="result-icon" class="result-icon">🏆</div>
+        <h2 id="result-title">战斗胜利！</h2>
+        <p id="result-summary" class="result-summary">正在结算战利品...</p>
+        <button id="btn-return-lobby" class="btn btn-gold btn-lg">返回冒险者大厅</button>
+      </div>
+    </div>
+  </section>
+
+  <script src="/app.js"></script>
+</body>
+</html>
