@@ -41,17 +41,19 @@ bool SocketWrapper::create() {
         close();
     }
 
-    m_socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (m_socket == INVALID_SOCKET_FD) {
+    SocketFd fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (fd == INVALID_SOCKET_FD) {
         std::cerr << "Socket creation failed: " << getLastError() << std::endl;
         return false;
     }
+    m_socket.store(fd);
     m_isValid.store(true);
     return true;
 }
 
 bool SocketWrapper::bind(const std::string& address, int port) {
-    if (!m_isValid.load()) return false;
+    SocketFd fd = m_socket.load();
+    if (!m_isValid.load() || fd == INVALID_SOCKET_FD) return false;
     if (port <= 0 || port > 65535) return false;
 
     sockaddr_in serverAddr;
@@ -69,7 +71,7 @@ bool SocketWrapper::bind(const std::string& address, int port) {
         }
     }
 
-    if (::bind(m_socket, reinterpret_cast<sockaddr*>(&serverAddr), sizeof(serverAddr)) < 0) {
+    if (::bind(fd, reinterpret_cast<sockaddr*>(&serverAddr), sizeof(serverAddr)) < 0) {
         std::cerr << "Bind failed: " << getLastError() << std::endl;
         return false;
     }
@@ -78,9 +80,10 @@ bool SocketWrapper::bind(const std::string& address, int port) {
 }
 
 bool SocketWrapper::listen(int backlog) {
-    if (!m_isValid.load()) return false;
+    SocketFd fd = m_socket.load();
+    if (!m_isValid.load() || fd == INVALID_SOCKET_FD) return false;
 
-    if (::listen(m_socket, backlog) < 0) {
+    if (::listen(fd, backlog) < 0) {
         std::cerr << "Listen failed: " << getLastError() << std::endl;
         return false;
     }
@@ -89,13 +92,14 @@ bool SocketWrapper::listen(int backlog) {
 }
 
 int SocketWrapper::waitReadable(int timeoutMs) const {
-    if (!m_isValid.load() || m_socket == INVALID_SOCKET_FD) {
+    SocketFd fd = m_socket.load();
+    if (!m_isValid.load() || fd == INVALID_SOCKET_FD) {
         return -1;
     }
 
     fd_set readSet;
     FD_ZERO(&readSet);
-    FD_SET(m_socket, &readSet);
+    FD_SET(fd, &readSet);
 
     timeval tv;
     tv.tv_sec = timeoutMs / 1000;
@@ -104,7 +108,7 @@ int SocketWrapper::waitReadable(int timeoutMs) const {
 #ifdef _WIN32
     int ret = ::select(0, &readSet, nullptr, nullptr, &tv);
 #else
-    int ret = ::select(m_socket + 1, &readSet, nullptr, nullptr, &tv);
+    int ret = ::select(fd + 1, &readSet, nullptr, nullptr, &tv);
 #endif
     if (ret < 0) {
 #ifndef _WIN32
@@ -118,12 +122,13 @@ int SocketWrapper::waitReadable(int timeoutMs) const {
 }
 
 SocketFd SocketWrapper::accept(std::string& clientAddress, int& clientPort) {
-    if (!m_isValid.load()) return INVALID_SOCKET_FD;
+    SocketFd fd = m_socket.load();
+    if (!m_isValid.load() || fd == INVALID_SOCKET_FD) return INVALID_SOCKET_FD;
 
     sockaddr_in clientAddr;
     socklen_t clientAddrLen = sizeof(clientAddr);
 
-    SocketFd clientSocket = ::accept(m_socket, reinterpret_cast<sockaddr*>(&clientAddr), &clientAddrLen);
+    SocketFd clientSocket = ::accept(fd, reinterpret_cast<sockaddr*>(&clientAddr), &clientAddrLen);
     if (clientSocket == INVALID_SOCKET_FD) {
         return INVALID_SOCKET_FD;
     }
@@ -140,7 +145,8 @@ SocketFd SocketWrapper::accept(std::string& clientAddress, int& clientPort) {
 }
 
 bool SocketWrapper::connect(const std::string& address, int port) {
-    if (!m_isValid.load()) return false;
+    SocketFd fd = m_socket.load();
+    if (!m_isValid.load() || fd == INVALID_SOCKET_FD) return false;
     if (port <= 0 || port > 65535) return false;
 
     sockaddr_in serverAddr;
@@ -154,7 +160,7 @@ bool SocketWrapper::connect(const std::string& address, int port) {
         return false;
     }
 
-    if (::connect(m_socket, reinterpret_cast<sockaddr*>(&serverAddr), sizeof(serverAddr)) < 0) {
+    if (::connect(fd, reinterpret_cast<sockaddr*>(&serverAddr), sizeof(serverAddr)) < 0) {
         std::cerr << "Connect failed: " << getLastError() << std::endl;
         return false;
     }
@@ -163,7 +169,8 @@ bool SocketWrapper::connect(const std::string& address, int port) {
 }
 
 int SocketWrapper::send(const char* data, int length) {
-    if (!m_isValid.load() || data == nullptr || length <= 0) return -1;
+    SocketFd fd = m_socket.load();
+    if (!m_isValid.load() || fd == INVALID_SOCKET_FD || data == nullptr || length <= 0) return -1;
 
     int flags = 0;
 #ifdef MSG_NOSIGNAL
@@ -172,8 +179,12 @@ int SocketWrapper::send(const char* data, int length) {
 
     int totalSent = 0;
     while (totalSent < length) {
+#ifdef _WIN32
+        int sent = ::send(fd, data + totalSent, length - totalSent, flags);
+#else
         int sent = static_cast<int>(::send(
-            m_socket, data + totalSent, static_cast<size_t>(length - totalSent), flags));
+            fd, data + totalSent, static_cast<size_t>(length - totalSent), flags));
+#endif
         if (sent <= 0) {
 #ifndef _WIN32
             if (sent < 0 && errno == EINTR) {
@@ -193,10 +204,15 @@ int SocketWrapper::send(const std::string& message) {
 }
 
 int SocketWrapper::recv(char* buffer, int length) {
-    if (!m_isValid.load() || buffer == nullptr || length <= 0) return -1;
+    SocketFd fd = m_socket.load();
+    if (!m_isValid.load() || fd == INVALID_SOCKET_FD || buffer == nullptr || length <= 0) return -1;
 
     while (true) {
-        int result = static_cast<int>(::recv(m_socket, buffer, static_cast<size_t>(length), 0));
+#ifdef _WIN32
+        int result = ::recv(fd, buffer, length, 0);
+#else
+        int result = static_cast<int>(::recv(fd, buffer, static_cast<size_t>(length), 0));
+#endif
 #ifndef _WIN32
         if (result < 0 && errno == EINTR) {
             continue;
@@ -241,34 +257,37 @@ std::string SocketWrapper::recvLine() {
 }
 
 bool SocketWrapper::setNonBlocking(bool nonBlocking) {
-    if (!m_isValid.load()) return false;
+    SocketFd fd = m_socket.load();
+    if (!m_isValid.load() || fd == INVALID_SOCKET_FD) return false;
 
 #ifdef _WIN32
     u_long mode = nonBlocking ? 1 : 0;
-    return ioctlsocket(m_socket, FIONBIO, &mode) == 0;
+    return ioctlsocket(fd, FIONBIO, &mode) == 0;
 #else
-    int flags = fcntl(m_socket, F_GETFL, 0);
+    int flags = fcntl(fd, F_GETFL, 0);
     if (flags < 0) return false;
 
     flags = nonBlocking ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
-    return fcntl(m_socket, F_SETFL, flags) == 0;
+    return fcntl(fd, F_SETFL, flags) == 0;
 #endif
 }
 
 bool SocketWrapper::setReuseAddr(bool reuse) {
-    if (!m_isValid.load()) return false;
+    SocketFd fd = m_socket.load();
+    if (!m_isValid.load() || fd == INVALID_SOCKET_FD) return false;
 
     int optval = reuse ? 1 : 0;
-    return setsockopt(m_socket, SOL_SOCKET, SO_REUSEADDR,
+    return setsockopt(fd, SOL_SOCKET, SO_REUSEADDR,
                      reinterpret_cast<const char*>(&optval), sizeof(optval)) == 0;
 }
 
 void SocketWrapper::shutdown() {
-    if (m_isValid.load() && m_socket != INVALID_SOCKET_FD) {
+    SocketFd fd = m_socket.load();
+    if (m_isValid.load() && fd != INVALID_SOCKET_FD) {
 #ifdef _WIN32
-        ::shutdown(m_socket, SD_BOTH);
+        ::shutdown(fd, SD_BOTH);
 #else
-        ::shutdown(m_socket, SHUT_RDWR);
+        ::shutdown(fd, SHUT_RDWR);
 #endif
     }
 }
@@ -276,8 +295,7 @@ void SocketWrapper::shutdown() {
 void SocketWrapper::close() {
     bool expected = true;
     if (m_isValid.compare_exchange_strong(expected, false)) {
-        SocketFd fd = m_socket;
-        m_socket = INVALID_SOCKET_FD;
+        SocketFd fd = m_socket.exchange(INVALID_SOCKET_FD);
         if (fd != INVALID_SOCKET_FD) {
 #ifdef _WIN32
             closesocket(fd);

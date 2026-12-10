@@ -11,11 +11,13 @@
 
 namespace {
 
-volatile std::sig_atomic_t g_shutdownRequested = 0;
+static_assert(std::atomic<int>::is_always_lock_free,
+              "std::atomic<int> must be lock-free for async-signal-safe shutdown");
+std::atomic<int> g_shutdownRequested{0};
 
 void signalHandler(int /*signum*/) {
-    // 仅设置异步信号安全标志，避免在信号上下文中调用非异步安全函数导致死锁
-    g_shutdownRequested = 1;
+    // 仅设置无锁原子标志，避免信号上下文死锁与跨线程数据竞争
+    g_shutdownRequested.store(1, std::memory_order_relaxed);
 }
 
 struct WinsockGuard {
@@ -102,7 +104,7 @@ int main(int argc, char* argv[]) {
     std::atomic<bool> watcherDone(false);
     std::thread signalWatcher([&server, &webGateway, &watcherDone]() {
         while (!watcherDone.load()) {
-            if (g_shutdownRequested != 0) {
+            if (g_shutdownRequested.load(std::memory_order_relaxed) != 0) {
                 std::cout << "\n收到退出信号，正在优雅关闭服务器..." << std::endl;
                 if (webGateway) {
                     webGateway->stop();

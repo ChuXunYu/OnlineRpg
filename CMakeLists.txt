@@ -22,7 +22,7 @@ include_directories(
 
 # 平台特定设置
 if(WIN32)
-    add_definitions(-D_WIN32_WINNT=0x0601)
+    add_definitions(-D_WIN32_WINNT=0x0601 -DNOMINMAX -DWIN32_LEAN_AND_MEAN)
     set(PLATFORM_LIBS ws2_32)
     message(STATUS "Building for Windows")
 else()
@@ -43,6 +43,15 @@ else()
     set(SQLITE_LIBS "")
     set(SQLITE_SRC ${PROJECT_SOURCE_DIR}/lib/sqlite3.c)
     message(STATUS "Using SQLite amalgamation: ${SQLITE_SRC}")
+endif()
+
+# 第三方 sqlite3.c 单独静默编译警告，避免干扰严格编译门禁
+if(SQLITE_SRC)
+    if(MSVC)
+        set_source_files_properties(${SQLITE_SRC} PROPERTIES COMPILE_OPTIONS "/W0")
+    else()
+        set_source_files_properties(${SQLITE_SRC} PROPERTIES COMPILE_OPTIONS "-w")
+    endif()
 endif()
 
 # 核心库 (Core: 多态、四大职业、PvE 怪物 AI、道具/副本目录、模板链表)
@@ -100,13 +109,13 @@ add_executable(unit_tests tests/UnitTests.cpp)
 target_link_libraries(unit_tests core common ${SQLITE_LIBS} ${PLATFORM_LIBS})
 add_test(NAME OnlineRpgUnitTests COMMAND unit_tests)
 
-# 编译选项
+# 编译选项（MSVC 启用 /utf-8 防止中文 Windows 环境编码错误）
 if(MSVC)
-    target_compile_options(core PRIVATE /W4)
-    target_compile_options(common PRIVATE /W4)
-    target_compile_options(server PRIVATE /W4)
-    target_compile_options(client PRIVATE /W4)
-    target_compile_options(unit_tests PRIVATE /W4)
+    target_compile_options(core PRIVATE /W4 /utf-8 /permissive-)
+    target_compile_options(common PRIVATE /W4 /utf-8 /permissive-)
+    target_compile_options(server PRIVATE /W4 /utf-8 /permissive-)
+    target_compile_options(client PRIVATE /W4 /utf-8 /permissive-)
+    target_compile_options(unit_tests PRIVATE /W4 /utf-8 /permissive-)
 else()
     target_compile_options(core PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(common PRIVATE -Wall -Wextra -Wpedantic)

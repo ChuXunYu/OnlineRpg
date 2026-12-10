@@ -1,6 +1,7 @@
 #pragma once
 #include "SocketWrapper.h"
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -16,6 +17,11 @@
  */
 class WebGateway {
 private:
+    struct WorkerEntry {
+        std::atomic<bool> finished{false};
+        std::thread thread;
+    };
+
     int m_webPort;
     int m_gamePort;
     std::string m_webRoot;
@@ -25,7 +31,7 @@ private:
     std::thread m_acceptThread;
 
     std::mutex m_workersMutex;
-    std::vector<std::thread> m_workers;
+    std::vector<std::unique_ptr<WorkerEntry>> m_workers;
     std::vector<SocketFd> m_activeSockets;
 
 public:
@@ -44,6 +50,7 @@ public:
 private:
     static std::string resolveWebRoot(const std::string& hint);
     void acceptLoop();
+    void reapFinishedWorkers();
     void handleConnection(SocketFd clientFd);
     void registerActiveSocket(SocketFd fd);
     void unregisterActiveSocket(SocketFd fd);

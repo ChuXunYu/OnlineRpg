@@ -40,6 +40,19 @@ void closeRawSocket(SocketFd fd) {
 #endif
 }
 
+void setRecvTimeoutMs(SocketFd fd, int timeoutMs) {
+    if (fd == INVALID_SOCKET_FD) return;
+#ifdef _WIN32
+    DWORD tv = static_cast<DWORD>(timeoutMs > 0 ? timeoutMs : 0);
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
+#else
+    timeval tv{};
+    tv.tv_sec = timeoutMs > 0 ? (timeoutMs / 1000) : 0;
+    tv.tv_usec = timeoutMs > 0 ? ((timeoutMs % 1000) * 1000) : 0;
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+#endif
+}
+
 bool sendAll(SocketFd fd, const void* data, size_t len) {
     const auto* ptr = static_cast<const char*>(data);
     int flags = 0;
@@ -48,7 +61,12 @@ bool sendAll(SocketFd fd, const void* data, size_t len) {
 #endif
     size_t sentTotal = 0;
     while (sentTotal < len) {
-        int n = static_cast<int>(::send(fd, ptr + sentTotal, len - sentTotal, flags));
+        size_t chunk = std::min<size_t>(len - sentTotal, 65536);
+#ifdef _WIN32
+        int n = ::send(fd, ptr + sentTotal, static_cast<int>(chunk), flags);
+#else
+        int n = static_cast<int>(::send(fd, ptr + sentTotal, chunk, flags));
+#endif
         if (n <= 0) {
 #ifndef _WIN32
             if (n < 0 && errno == EINTR) continue;
@@ -64,7 +82,12 @@ bool recvExact(SocketFd fd, void* buf, size_t len) {
     auto* ptr = static_cast<char*>(buf);
     size_t got = 0;
     while (got < len) {
-        int n = static_cast<int>(::recv(fd, ptr + got, len - got, 0));
+        size_t chunk = std::min<size_t>(len - got, 65536);
+#ifdef _WIN32
+        int n = ::recv(fd, ptr + got, static_cast<int>(chunk), 0);
+#else
+        int n = static_cast<int>(::recv(fd, ptr + got, chunk, 0));
+#endif
         if (n <= 0) {
 #ifndef _WIN32
             if (n < 0 && errno == EINTR) continue;
@@ -336,15 +359,15 @@ void WebGateway::stop() {
         return;
     }
 
+    // 先 shutdown 唤醒 acceptLoop，等 accept 线程退出后再 close，避免并发关闭竞态
     m_listenSocket.shutdown();
-    m_listenSocket.close();
-
     if (m_acceptThread.joinable()) {
         m_acceptThread.join();
     }
+    m_listenSocket.close();
 
     std::vector<SocketFd> socketsToShutdown;
-    std::vector<std::thread> workersToJoin;
+    std::vector<std::unique_ptr<WorkerEntry>> workersToJoin;
     {
         std::lock_guard<std::mutex> lock(m_workersMutex);
         socketsToShutdown = m_activeSockets;
@@ -356,9 +379,9 @@ void WebGateway::stop() {
         shutdownRawSocket(fd);
     }
 
-    for (auto& t : workersToJoin) {
-        if (t.joinable()) {
-            t.join();
+    for (auto& w : workersToJoin) {
+        if (w && w->thread.joinable()) {
+            w->thread.join();
         }
     }
 }
@@ -375,8 +398,30 @@ void WebGateway::unregisterActiveSocket(SocketFd fd) {
         m_activeSockets.end());
 }
 
+void WebGateway::reapFinishedWorkers() {
+    std::vector<std::unique_ptr<WorkerEntry>> finishedList;
+    {
+        std::lock_guard<std::mutex> lock(m_workersMutex);
+        auto it = m_workers.begin();
+        while (it != m_workers.end()) {
+            if ((*it)->finished.load(std::memory_order_acquire)) {
+                finishedList.push_back(std::move(*it));
+                it = m_workers.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    for (auto& w : finishedList) {
+        if (w && w->thread.joinable()) {
+            w->thread.join();
+        }
+    }
+}
+
 void WebGateway::acceptLoop() {
     while (m_isRunning.load()) {
+        reapFinishedWorkers();
         int ready = m_listenSocket.waitReadable(200);
         if (ready <= 0) {
             continue;
@@ -394,19 +439,25 @@ void WebGateway::acceptLoop() {
             closeRawSocket(clientFd);
             break;
         }
-        m_workers.emplace_back([this, clientFd]() {
+        auto entry = std::make_unique<WorkerEntry>();
+        WorkerEntry* rawEntry = entry.get();
+        entry->thread = std::thread([this, clientFd, rawEntry]() {
             this->handleConnection(clientFd);
+            rawEntry->finished.store(true, std::memory_order_release);
         });
+        m_workers.push_back(std::move(entry));
     }
 }
 
 void WebGateway::handleConnection(SocketFd clientFd) {
     registerActiveSocket(clientFd);
+    // 限制 HTTP 握手阶段读超时，防止 Slowloris 半开连接永久占用工作线程
+    setRecvTimeoutMs(clientFd, 5000);
 
     std::string rawReq;
     char buf[4096];
     while (rawReq.find("\r\n\r\n") == std::string::npos && rawReq.size() < 16384) {
-        int n = static_cast<int>(::recv(clientFd, buf, sizeof(buf), 0));
+        int n = static_cast<int>(::recv(clientFd, buf, static_cast<int>(sizeof(buf)), 0));
         if (n <= 0) {
 #ifndef _WIN32
             if (n < 0 && errno == EINTR && m_isRunning.load()) continue;
@@ -523,6 +574,8 @@ void WebGateway::serveHttpFile(SocketFd clientFd, const std::string& reqPath) {
 }
 
 void WebGateway::handleWebSocketBridge(SocketFd clientFd, const std::string& secWebSocketKey) {
+    // 升级为长连接 WebSocket 后清除读超时
+    setRecvTimeoutMs(clientFd, 0);
     const std::string magic = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     auto digest = sha1(secWebSocketKey + magic);
     std::string acceptKey = base64Encode(digest.data(), digest.size());
@@ -551,7 +604,7 @@ void WebGateway::handleWebSocketBridge(SocketFd clientFd, const std::string& sec
         char buf[4096];
         std::string acc;
         while (bridgeAlive.load() && m_isRunning.load()) {
-            int n = static_cast<int>(::recv(gameFd, buf, sizeof(buf), 0));
+            int n = static_cast<int>(::recv(gameFd, buf, static_cast<int>(sizeof(buf)), 0));
             if (n <= 0) {
 #ifndef _WIN32
                 if (n < 0 && errno == EINTR && bridgeAlive.load()) continue;
