@@ -1,9 +1,10 @@
 #pragma once
 #include "SocketWrapper.h"
-#include <string>
-#include <thread>
 #include <atomic>
 #include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
 #include <vector>
 
 // 前向声明
@@ -20,153 +21,125 @@ enum class ClientState {
 
 /**
  * @brief 客户端处理器
- * 
+ *
  * 技术点:
  * 1. STL - std::thread (多线程)
  * 2. 网络编程 - Socket 通信
  */
 class ClientHandler : public std::enable_shared_from_this<ClientHandler> {
+public:
+    static constexpr size_t MAX_BUFFER_SIZE = 16384;
+
 private:
     int m_clientId;
     SocketFd m_socketFd;
+    std::atomic<bool> m_socketClosed;
     GameServer* m_server;
-    
+
     std::thread m_thread;
     std::atomic<bool> m_isRunning;
-    
-    // 客户端状态
+
+    mutable std::mutex m_stateMutex;
+    std::mutex m_sendMutex;
+
+    // 客户端状态 (受 m_stateMutex 保护)
     ClientState m_state;
     std::string m_username;
     int m_userId;
-    
-    // 战斗相关
-    std::string m_pendingInviter;  // 待处理的邀请者
-    int m_battleRoomId;            // 所在战斗房间ID
+
+    // 战斗相关 (受 m_stateMutex 保护)
+    std::string m_pendingInviter;
+    int m_battleRoomId;
 
 public:
-    /**
-     * @brief 构造函数
-     */
     ClientHandler(int clientId, SocketFd socketFd, GameServer* server);
-
-    /**
-     * @brief 析构函数
-     */
     ~ClientHandler();
 
     // 禁止拷贝
     ClientHandler(const ClientHandler&) = delete;
     ClientHandler& operator=(const ClientHandler&) = delete;
 
-    /**
-     * @brief 启动处理线程
-     */
     void start();
-
-    /**
-     * @brief 停止处理
-     */
     void stop();
-
-    /**
-     * @brief 发送消息
-     */
     bool sendMessage(const std::string& message);
 
-    /**
-     * @brief 获取客户端ID
-     */
     int getClientId() const { return m_clientId; }
 
-    /**
-     * @brief 获取用户名
-     */
-    std::string getUsername() const { return m_username; }
+    std::string getUsername() const {
+        std::lock_guard<std::mutex> lock(m_stateMutex);
+        return m_username;
+    }
 
-    /**
-     * @brief 获取用户ID
-     */
-    int getUserId() const { return m_userId; }
+    int getUserId() const {
+        std::lock_guard<std::mutex> lock(m_stateMutex);
+        return m_userId;
+    }
 
-    /**
-     * @brief 获取状态
-     */
-    ClientState getState() const { return m_state; }
+    ClientState getState() const {
+        std::lock_guard<std::mutex> lock(m_stateMutex);
+        return m_state;
+    }
 
-    /**
-     * @brief 设置状态
-     */
-    void setState(ClientState state) { m_state = state; }
+    void setState(ClientState state) {
+        std::lock_guard<std::mutex> lock(m_stateMutex);
+        m_state = state;
+    }
 
-    /**
-     * @brief 设置战斗房间ID
-     */
-    void setBattleRoomId(int roomId) { m_battleRoomId = roomId; }
+    bool tryTransitionState(ClientState expected, ClientState desired) {
+        std::lock_guard<std::mutex> lock(m_stateMutex);
+        if (m_state != expected) {
+            return false;
+        }
+        m_state = desired;
+        return true;
+    }
 
-    /**
-     * @brief 获取战斗房间ID
-     */
-    int getBattleRoomId() const { return m_battleRoomId; }
+    void setBattleRoomId(int roomId) {
+        std::lock_guard<std::mutex> lock(m_stateMutex);
+        m_battleRoomId = roomId;
+    }
 
-    /**
-     * @brief 设置待处理邀请
-     */
-    void setPendingInviter(const std::string& inviter) { m_pendingInviter = inviter; }
+    int getBattleRoomId() const {
+        std::lock_guard<std::mutex> lock(m_stateMutex);
+        return m_battleRoomId;
+    }
 
-    /**
-     * @brief 获取待处理邀请
-     */
-    std::string getPendingInviter() const { return m_pendingInviter; }
+    bool trySetPendingInviter(const std::string& inviter) {
+        std::lock_guard<std::mutex> lock(m_stateMutex);
+        if (m_state != ClientState::Lobby || !m_pendingInviter.empty()) {
+            return false;
+        }
+        m_pendingInviter = inviter;
+        return true;
+    }
+
+    void setPendingInviter(const std::string& inviter) {
+        std::lock_guard<std::mutex> lock(m_stateMutex);
+        m_pendingInviter = inviter;
+    }
+
+    std::string getPendingInviter() const {
+        std::lock_guard<std::mutex> lock(m_stateMutex);
+        return m_pendingInviter;
+    }
+
+    void clearPendingInviter() {
+        std::lock_guard<std::mutex> lock(m_stateMutex);
+        m_pendingInviter.clear();
+    }
 
 private:
-    /**
-     * @brief 线程主循环
-     */
+    void closeSocket();
     void run();
 
-    /**
-     * @brief 处理客户端命令
-     */
-    void handleCommand(const std::string& command, 
-                      const std::vector<std::string>& params);
-
-    /**
-     * @brief 处理注册
-     */
+    void handleCommand(const std::string& command,
+                       const std::vector<std::string>& params);
     void handleRegister(const std::vector<std::string>& params);
-
-    /**
-     * @brief 处理登录
-     */
     void handleLogin(const std::vector<std::string>& params);
-
-    /**
-     * @brief 处理聊天
-     */
     void handleChat(const std::vector<std::string>& params);
-
-    /**
-     * @brief 处理玩家列表请求
-     */
     void handleListPlayers();
-
-    /**
-     * @brief 处理邀请
-     */
     void handleInvite(const std::vector<std::string>& params);
-
-    /**
-     * @brief 处理邀请响应
-     */
     void handleInviteResponse(const std::vector<std::string>& params);
-
-    /**
-     * @brief 处理战斗行动
-     */
     void handleBattleAction(const std::vector<std::string>& params);
-
-    /**
-     * @brief 处理登出
-     */
     void handleLogout();
 };
