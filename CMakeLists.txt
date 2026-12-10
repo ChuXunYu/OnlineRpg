@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.15)
-project(OnlineRpg VERSION 2.0.0 LANGUAGES C CXX)
+project(OnlineRpg VERSION 2.1.0 LANGUAGES C CXX)
 
 # 设置C++标准
 set(CMAKE_CXX_STANDARD 17)
@@ -66,13 +66,14 @@ set(COMMON_SOURCES
     ${SQLITE_SRC}
 )
 
-# 服务器源文件
+# 服务器源文件 (含内置 HTTP + WebSocket 网关)
 set(SERVER_SOURCES
     src/server/GameServer.cpp
     src/server/ClientHandler.cpp
     src/server/GameLobby.cpp
     src/server/BattleRoom.cpp
     src/server/BattleRoomManager.cpp
+    src/server/WebGateway.cpp
     src/server/ServerMain.cpp
 )
 
@@ -117,3 +118,4 @@ endif()
 install(TARGETS server client
     RUNTIME DESTINATION bin
 )
+install(DIRECTORY web DESTINATION .)

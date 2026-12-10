@@ -1,10 +1,12 @@
 #include "server/GameServer.h"
+#include "server/WebGateway.h"
 #include "common/SocketWrapper.h"
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <thread>
 
 namespace {
@@ -31,6 +33,7 @@ struct WinsockGuard {
 int main(int argc, char* argv[]) {
     int port = 8888;
     std::string dbPath = "data/game.db";
+    int webPort = 8080;
 
     if (argc > 1) {
         try {
@@ -47,6 +50,18 @@ int main(int argc, char* argv[]) {
     if (argc > 2) {
         dbPath = argv[2];
     }
+    if (argc > 3) {
+        try {
+            webPort = std::stoi(argv[3]);
+        } catch (...) {
+            std::cerr << "无效 Web 端口号：" << argv[3] << std::endl;
+            return 1;
+        }
+        if (webPort < 0 || webPort > 65535) {
+            std::cerr << "Web 端口超出范围 (0-65535，0表示禁用)：" << webPort << std::endl;
+            return 1;
+        }
+    }
 
     WinsockGuard winsock;
     if (!winsock.ok) {
@@ -61,12 +76,13 @@ int main(int argc, char* argv[]) {
     std::signal(SIGINT, signalHandler);
     std::signal(SIGTERM, signalHandler);
 
-    std::cout << "==================================" << std::endl;
-    std::cout << "  在线RPG游戏 服务器" << std::endl;
-    std::cout << "==================================" << std::endl;
-    std::cout << "端口：" << port << std::endl;
-    std::cout << "数据库：" << dbPath << std::endl;
-    std::cout << "==================================" << std::endl;
+    std::cout << "===========================================" << std::endl;
+    std::cout << "  OnlineRpg v2.1 服务器（终端 + Web 网页端）" << std::endl;
+    std::cout << "===========================================" << std::endl;
+    std::cout << "TCP 游戏端口：" << port << std::endl;
+    std::cout << "Web 界面端口：" << (webPort > 0 ? std::to_string(webPort) : "已禁用") << std::endl;
+    std::cout << "数据库路径  ：" << dbPath << std::endl;
+    std::cout << "===========================================" << std::endl;
 
     GameServer server(port, dbPath);
     if (!server.start()) {
@@ -74,11 +90,23 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    std::unique_ptr<WebGateway> webGateway;
+    if (webPort > 0) {
+        webGateway = std::make_unique<WebGateway>(webPort, port);
+        if (!webGateway->start()) {
+            std::cerr << "警告：Web 网关启动失败，将继续以纯 TCP 终端模式运行。" << std::endl;
+            webGateway.reset();
+        }
+    }
+
     std::atomic<bool> watcherDone(false);
-    std::thread signalWatcher([&server, &watcherDone]() {
+    std::thread signalWatcher([&server, &webGateway, &watcherDone]() {
         while (!watcherDone.load()) {
             if (g_shutdownRequested != 0) {
                 std::cout << "\n收到退出信号，正在优雅关闭服务器..." << std::endl;
+                if (webGateway) {
+                    webGateway->stop();
+                }
                 server.stop();
                 break;
             }
@@ -87,6 +115,10 @@ int main(int argc, char* argv[]) {
     });
 
     server.run();
+
+    if (webGateway) {
+        webGateway->stop();
+    }
 
     watcherDone.store(true);
     if (signalWatcher.joinable()) {
