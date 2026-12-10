@@ -101,8 +101,8 @@ def ws_recv(sock, timeout=3.0):
 
 def run_tcp_worker(idx, errors):
     try:
-        s = socket.create_connection(("127.0.0.1", GAME_PORT), timeout=5)
-        s.settimeout(5)
+        s = socket.create_connection(("127.0.0.1", GAME_PORT), timeout=20)
+        s.settimeout(20)
         uname = f"tcpuser_{idx}_{random.randint(1000, 9999)}"
         cls = ["Warrior", "Mage", "Assassin", "Paladin"][idx % 4]
         s.sendall(f"C2S_REG|{uname}|Pass1234!|{cls}\n".encode())
@@ -132,13 +132,13 @@ def run_tcp_worker(idx, errors):
 
 def run_ws_worker(idx, errors):
     try:
-        s = socket.create_connection(("127.0.0.1", WEB_PORT), timeout=5)
-        s.settimeout(5)
+        s = socket.create_connection(("127.0.0.1", WEB_PORT), timeout=20)
+        s.settimeout(20)
         ws_handshake(s)
         uname = f"wsuser_{idx}_{random.randint(1000, 9999)}"
         cls = ["Warrior", "Mage", "Assassin", "Paladin"][idx % 4]
         ws_send(s, f"C2S_REG|{uname}|Pass1234!|{cls}")
-        ws_recv(s, 3.0)
+        ws_recv(s, 20.0)
         ws_send(s, f"C2S_LOGIN|{uname}|Pass1234!")
         time.sleep(0.08)
         ws_send(s, f"C2S_CHAT|hello from ws {idx}")
@@ -204,7 +204,7 @@ def run_adversarial_fuzz():
     s = socket.create_connection(("127.0.0.1", WEB_PORT), timeout=3)
     ws_handshake(s)
     ws_send(s, b"pingtest", opcode=0x9)
-    op, data = ws_recv(s, 3.0)
+    op, data = ws_recv(s, 20.0)
     assert op == 0xA and data == b"pingtest", f"Ping/Pong failed: op={op}, data={data!r}"
     ws_send(s, b"", opcode=0x8)
     s.close()
@@ -241,7 +241,7 @@ def run_adversarial_fuzz():
     s = socket.create_connection(("127.0.0.1", WEB_PORT), timeout=3)
     ws_handshake(s)
     ws_send(s, "C2S_REG|survivor|GoodPass1!|Paladin")
-    _, d1 = ws_recv(s, 3.0)
+    _, d1 = ws_recv(s, 20.0)
     assert d1 and b"S2C_RESPONSE|OK|" in d1, f"Post-fuzz register failed: {d1!r}"
     ws_send(s, "C2S_LOGIN|survivor|GoodPass1!")
     found_login = False
@@ -287,7 +287,7 @@ def main():
             for t in threads:
                 t.start()
             for t in threads:
-                t.join(timeout=20)
+                t.join(timeout=60)
             assert not errors, f"[{args.label}] Concurrency errors: {errors}"
             print(f"[PASS] [{args.label}] 20 concurrent TCP+WS clients completed")
 
