@@ -7,25 +7,14 @@
 #include <thread>
 #include <vector>
 
-// 前向声明
 class GameServer;
 
-/**
- * @brief 客户端状态枚举
- */
 enum class ClientState {
-    Unauthenticated,  // 未认证
-    Lobby,            // 大厅中
-    InBattle          // 战斗中
+    Unauthenticated,
+    Lobby,
+    InBattle
 };
 
-/**
- * @brief 客户端处理器
- *
- * 技术点:
- * 1. STL - std::thread (多线程)
- * 2. 网络编程 - Socket 通信
- */
 class ClientHandler : public std::enable_shared_from_this<ClientHandler> {
 public:
     static constexpr size_t MAX_BUFFER_SIZE = 16384;
@@ -42,12 +31,10 @@ private:
     mutable std::mutex m_stateMutex;
     std::mutex m_sendMutex;
 
-    // 客户端状态 (受 m_stateMutex 保护)
     ClientState m_state;
     std::string m_username;
     int m_userId;
 
-    // 战斗相关 (受 m_stateMutex 保护)
     std::string m_pendingInviter;
     int m_battleRoomId;
 
@@ -55,7 +42,6 @@ public:
     ClientHandler(int clientId, SocketFd socketFd, GameServer* server);
     ~ClientHandler();
 
-    // 禁止拷贝
     ClientHandler(const ClientHandler&) = delete;
     ClientHandler& operator=(const ClientHandler&) = delete;
 
@@ -140,6 +126,12 @@ private:
     void handleListPlayers();
     void handleInvite(const std::vector<std::string>& params);
     void handleInviteResponse(const std::vector<std::string>& params);
+    void handlePveStart(const std::vector<std::string>& params);
+    void handleDungeons();
+    void handleProfile();
+    void handleShop();
+    void handleBuy(const std::vector<std::string>& params);
+    void handleRank();
     void handleBattleAction(const std::vector<std::string>& params);
     void handleLogout();
 };

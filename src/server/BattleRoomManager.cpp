@@ -3,6 +3,7 @@
 #include "server/GameServer.h"
 #include "server/ClientHandler.h"
 #include "core/Characters.h"
+#include "core/ItemCatalog.h"
 #include <iostream>
 
 BattleRoomManager::BattleRoomManager(GameServer* server)
@@ -18,6 +19,28 @@ BattleRoomManager::~BattleRoomManager() {
     rooms.clear();
 }
 
+std::shared_ptr<ICharacter> BattleRoomManager::buildEquippedCharacter(const CharacterData& data,
+                                                                      const std::string& name) {
+    auto ch = createCharacterByClass(data.className, name, data.level);
+    if (!ch) return nullptr;
+
+    int atkBonus = 0, defBonus = 0, hpBonus = 0, critBonus = 0;
+    if (const ItemDef* w = ItemCatalog::findItem(data.weaponId)) {
+        atkBonus += w->attackBonus;
+        defBonus += w->defenseBonus;
+        hpBonus += w->hpBonus;
+        critBonus += w->critBonus;
+    }
+    if (const ItemDef* a = ItemCatalog::findItem(data.armorId)) {
+        atkBonus += a->attackBonus;
+        defBonus += a->defenseBonus;
+        hpBonus += a->hpBonus;
+        critBonus += a->critBonus;
+    }
+    ch->applyEquipmentBonuses(atkBonus, defBonus, hpBonus, critBonus);
+    return ch;
+}
+
 int BattleRoomManager::createBattle(const std::string& player1, const std::string& player2) {
     auto client1 = m_server->getClientByUsername(player1);
     auto client2 = m_server->getClientByUsername(player2);
@@ -27,26 +50,16 @@ int BattleRoomManager::createBattle(const std::string& player1, const std::strin
         return -1;
     }
 
-    int userId1 = client1->getUserId();
-    int userId2 = client2->getUserId();
-
     CharacterData charData1, charData2;
-
-    if (!m_server->getDatabase()->getCharacterData(userId1, charData1)) {
-        std::cerr << "Failed to get character data for " << player1 << std::endl;
+    if (!m_server->getDatabase()->getCharacterData(client1->getUserId(), charData1) ||
+        !m_server->getDatabase()->getCharacterData(client2->getUserId(), charData2)) {
+        std::cerr << "Failed to get character data for PvP battle" << std::endl;
         return -1;
     }
 
-    if (!m_server->getDatabase()->getCharacterData(userId2, charData2)) {
-        std::cerr << "Failed to get character data for " << player2 << std::endl;
-        return -1;
-    }
-
-    auto char1 = createCharacter(charData1.className, player1, charData1.level);
-    auto char2 = createCharacter(charData2.className, player2, charData2.level);
-
+    auto char1 = buildEquippedCharacter(charData1, player1);
+    auto char2 = buildEquippedCharacter(charData2, player2);
     if (!char1 || !char2) {
-        std::cerr << "Failed to create characters" << std::endl;
         return -1;
     }
 
@@ -56,7 +69,10 @@ int BattleRoomManager::createBattle(const std::string& player1, const std::strin
         std::lock_guard<std::mutex> lock(m_mutex);
         roomId = m_nextRoomId++;
         room = std::make_shared<BattleRoom>(
-            roomId, client1, client2, char1, char2,
+            roomId, m_server->getDatabase(), client1, client2, char1, char2,
+            false, 85, 60,
+            charData1.hpPotions, charData1.mpPotions,
+            charData2.hpPotions, charData2.mpPotions,
             [this](int finishedRoomId) {
                 this->removeBattleRoom(finishedRoomId);
             });
@@ -66,11 +82,57 @@ int BattleRoomManager::createBattle(const std::string& player1, const std::strin
     client1->setBattleRoomId(roomId);
     client2->setBattleRoomId(roomId);
 
-    std::cout << "Created battle room " << roomId << ": " << player1 << " vs " << player2 << std::endl;
-
-    // 锁外启动战斗
+    std::cout << "Created PvP battle room " << roomId << ": " << player1 << " vs " << player2 << std::endl;
     room->start();
+    return roomId;
+}
 
+int BattleRoomManager::createPveBattle(const std::string& player, const std::string& dungeonId) {
+    auto client = m_server->getClientByUsername(player);
+    if (!client) {
+        return -1;
+    }
+
+    const DungeonDef* dungeon = ItemCatalog::findDungeon(dungeonId);
+    if (!dungeon) {
+        return -1;
+    }
+
+    if (!client->tryTransitionState(ClientState::Lobby, ClientState::InBattle)) {
+        return -1;
+    }
+
+    CharacterData charData;
+    if (!m_server->getDatabase()->getCharacterData(client->getUserId(), charData)) {
+        client->tryTransitionState(ClientState::InBattle, ClientState::Lobby);
+        return -1;
+    }
+
+    auto hero = buildEquippedCharacter(charData, player);
+    auto monster = createDungeonMonster(dungeonId);
+    if (!hero || !monster) {
+        client->tryTransitionState(ClientState::InBattle, ClientState::Lobby);
+        return -1;
+    }
+
+    int roomId = -1;
+    std::shared_ptr<BattleRoom> room;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        roomId = m_nextRoomId++;
+        room = std::make_shared<BattleRoom>(
+            roomId, m_server->getDatabase(), client, nullptr, hero, monster,
+            true, dungeon->expReward, dungeon->goldReward,
+            charData.hpPotions, charData.mpPotions, 0, 0,
+            [this](int finishedRoomId) {
+                this->removeBattleRoom(finishedRoomId);
+            });
+        m_rooms[roomId] = room;
+    }
+
+    client->setBattleRoomId(roomId);
+    std::cout << "Created PvE battle room " << roomId << ": " << player << " vs " << dungeon->monsterName << std::endl;
+    room->start();
     return roomId;
 }
 
@@ -88,11 +150,16 @@ bool BattleRoomManager::handleBattleAction(int roomId,
                                            int skillIndex,
                                            const std::string& targetName) {
     auto room = getBattleRoom(roomId);
-    if (!room) {
-        return false;
-    }
-
+    if (!room) return false;
     return room->handleAction(username, skillIndex, targetName);
+}
+
+bool BattleRoomManager::handleBattleItem(int roomId,
+                                         const std::string& username,
+                                         const std::string& itemId) {
+    auto room = getBattleRoom(roomId);
+    if (!room) return false;
+    return room->handleItemAction(username, itemId);
 }
 
 void BattleRoomManager::handlePlayerDisconnect(int roomId, const std::string& username) {
@@ -113,7 +180,6 @@ void BattleRoomManager::removeBattleRoom(int roomId) {
             m_rooms.erase(it);
         }
     }
-    // removed 在锁外释放
 }
 
 bool BattleRoomManager::isPlayerInBattle(const std::string& username) {
@@ -132,14 +198,4 @@ bool BattleRoomManager::isPlayerInBattle(const std::string& username) {
         }
     }
     return false;
-}
-
-std::shared_ptr<ICharacter> BattleRoomManager::createCharacter(const std::string& className,
-                                                               const std::string& name,
-                                                               int level) {
-    int safeLevel = (level > 0) ? level : 1;
-    if (className == "Mage") {
-        return std::make_shared<Mage>(name, safeLevel);
-    }
-    return std::make_shared<Warrior>(name, safeLevel);
 }

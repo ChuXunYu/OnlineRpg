@@ -3,8 +3,12 @@
 #include "server/GameLobby.h"
 #include "server/BattleRoomManager.h"
 #include "common/Protocol.h"
-#include <iostream>
+#include "core/Characters.h"
+#include "core/ItemCatalog.h"
 #include <cstring>
+#include <iomanip>
+#include <iostream>
+#include <sstream>
 
 #ifdef _WIN32
     #include <winsock2.h>
@@ -200,6 +204,18 @@ void ClientHandler::handleCommand(const std::string& command,
         handleInvite(params);
     } else if (command == Protocol::C2S_INVITE_RSP) {
         handleInviteResponse(params);
+    } else if (command == Protocol::C2S_PVE_START) {
+        handlePveStart(params);
+    } else if (command == Protocol::C2S_DUNGEONS) {
+        handleDungeons();
+    } else if (command == Protocol::C2S_PROFILE) {
+        handleProfile();
+    } else if (command == Protocol::C2S_SHOP) {
+        handleShop();
+    } else if (command == Protocol::C2S_BUY) {
+        handleBuy(params);
+    } else if (command == Protocol::C2S_RANK) {
+        handleRank();
     } else if (command == Protocol::C2S_BATTLE_ACTION) {
         handleBattleAction(params);
     } else if (command == Protocol::C2S_LOGOUT) {
@@ -218,7 +234,7 @@ void ClientHandler::handleRegister(const std::vector<std::string>& params) {
     const std::string& username = params[0];
     const std::string& password = params[1];
     std::string className = "Warrior";
-    if (params.size() >= 3 && (params[2] == "Warrior" || params[2] == "Mage")) {
+    if (params.size() >= 3 && isValidPlayerClass(params[2])) {
         className = params[2];
     }
 
@@ -227,7 +243,7 @@ void ClientHandler::handleRegister(const std::vector<std::string>& params) {
         if (userId >= 0) {
             m_server->getDatabase()->createCharacter(userId, className);
         }
-        sendMessage(Protocol::buildResponse(true, "注册成功（职业：" + className + "）"));
+        sendMessage(Protocol::buildResponse(true, "注册成功（职业：" + className + "，赠送 60 金币与新手药水）"));
         std::cout << "新用户已注册：" << username << "，职业：" << className << std::endl;
     } else {
         sendMessage(Protocol::buildResponse(false, "用户名已存在"));
@@ -266,11 +282,8 @@ void ClientHandler::handleLogin(const std::vector<std::string>& params) {
 
     CharacterData charData;
     if (!m_server->getDatabase()->getCharacterData(userId, charData)) {
-        if (!m_server->getDatabase()->createCharacter(userId, "Warrior")) {
-            sendMessage(Protocol::buildResponse(false, "创建角色失败"));
-            return;
-        }
-        if (!m_server->getDatabase()->getCharacterData(userId, charData)) {
+        if (!m_server->getDatabase()->createCharacter(userId, "Warrior") ||
+            !m_server->getDatabase()->getCharacterData(userId, charData)) {
             sendMessage(Protocol::buildResponse(false, "加载角色失败"));
             return;
         }
@@ -292,7 +305,7 @@ void ClientHandler::handleLogin(const std::vector<std::string>& params) {
                                                   charData.level, charData.hp, charData.mp);
     sendMessage(loginMsg);
 
-    std::cout << "用户 " << username << " 已登录，职业：" << charData.className << std::endl;
+    std::cout << "用户 " << username << " 已登录，职业：" << charData.className << " Lv." << charData.level << std::endl;
 }
 
 void ClientHandler::handleChat(const std::vector<std::string>& params) {
@@ -354,6 +367,133 @@ no_pending_invite:
     sendMessage(Protocol::buildResponse(false, "没有来自该玩家的待处理邀请"));
 }
 
+void ClientHandler::handlePveStart(const std::vector<std::string>& params) {
+    if (params.empty() || params[0].empty()) {
+        sendMessage(Protocol::buildResponse(false, "请指定副本编号（goblin / orc / lich / dragon）"));
+        return;
+    }
+    if (getState() != ClientState::Lobby) {
+        sendMessage(Protocol::buildResponse(false, "当前不在游戏大厅，无法进入副本"));
+        return;
+    }
+    if (!ItemCatalog::findDungeon(params[0])) {
+        sendMessage(Protocol::buildResponse(false, "未知副本：" + params[0] + "（可选：goblin / orc / lich / dragon）"));
+        return;
+    }
+
+    int roomId = m_server->getBattleManager()->createPveBattle(getUsername(), params[0]);
+    if (roomId < 0) {
+        sendMessage(Protocol::buildResponse(false, "创建副本战斗失败"));
+    }
+}
+
+void ClientHandler::handleDungeons() {
+    std::ostringstream oss;
+    int idx = 1;
+    for (const auto& d : ItemCatalog::getAllDungeons()) {
+        oss << idx++ << ". [" << d.id << "] " << d.name
+            << " — 首领：" << d.monsterName << " (推荐 Lv." << d.recommendedLevel << ")\n"
+            << "   奖励：" << d.expReward << " EXP / " << d.goldReward << " 金币 | " << d.description << "\n";
+    }
+    sendMessage(Protocol::buildMessage(Protocol::S2C_PANEL, {"PvE 冒险副本", oss.str()}));
+}
+
+void ClientHandler::handleProfile() {
+    CharacterData cd;
+    if (!m_server->getDatabase()->getCharacterData(getUserId(), cd)) {
+        sendMessage(Protocol::buildResponse(false, "无法加载角色信息"));
+        return;
+    }
+
+    auto ch = createCharacterByClass(cd.className, getUsername(), cd.level);
+    int atkBonus = 0, defBonus = 0, hpBonus = 0, critBonus = 0;
+    std::string weaponName = "（未装备）";
+    std::string armorName = "（未装备）";
+    if (const ItemDef* w = ItemCatalog::findItem(cd.weaponId)) {
+        weaponName = w->name + " (ATK+" + std::to_string(w->attackBonus) + ", CRIT+" + std::to_string(w->critBonus) + "%)";
+        atkBonus += w->attackBonus;
+        defBonus += w->defenseBonus;
+        hpBonus += w->hpBonus;
+        critBonus += w->critBonus;
+    }
+    if (const ItemDef* a = ItemCatalog::findItem(cd.armorId)) {
+        armorName = a->name + " (DEF+" + std::to_string(a->defenseBonus) + ", HP+" + std::to_string(a->hpBonus) + ")";
+        atkBonus += a->attackBonus;
+        defBonus += a->defenseBonus;
+        hpBonus += a->hpBonus;
+        critBonus += a->critBonus;
+    }
+    ch->applyEquipmentBonuses(atkBonus, defBonus, hpBonus, critBonus);
+
+    std::ostringstream oss;
+    oss << "角色：" << getUsername() << "  |  职业：" << cd.className << "  |  等级：Lv." << cd.level << "\n"
+        << "经验：" << cd.exp << " / " << ItemCatalog::expRequiredForLevel(cd.level)
+        << "  |  金币：" << cd.gold << " G  |  战绩：" << cd.wins << " 胜 " << cd.losses << " 负\n"
+        << "属性：HP " << ch->getMaxHp() << " | MP " << ch->getMaxMp()
+        << " | 攻击 " << ch->getAttack() << " | 防御 " << ch->getDefense()
+        << " | 速度 " << ch->getSpeed() << " | 暴击 " << ch->getCritChance()
+        << "% | 闪避 " << ch->getDodgeChance() << "%\n"
+        << "武器：" << weaponName << "\n"
+        << "防具：" << armorName << "\n"
+        << "背包：生命药水 x" << cd.hpPotions << " | 魔法药水 x" << cd.mpPotions << "\n"
+        << "技能列表：\n";
+
+    const auto& skills = ch->getSkills();
+    for (size_t i = 0; i < skills.size(); ++i) {
+        oss << "  [" << i << "] " << skills[i]->getDisplayName()
+            << " (" << skills[i]->getCostText() << ", CD:" << skills[i]->getCooldown() << ") - "
+            << skills[i]->getDescription() << "\n";
+    }
+
+    sendMessage(Protocol::buildMessage(Protocol::S2C_PANEL, {"角色档案", oss.str()}));
+}
+
+void ClientHandler::handleShop() {
+    CharacterData cd;
+    m_server->getDatabase()->getCharacterData(getUserId(), cd);
+
+    std::ostringstream oss;
+    oss << "当前持有金币：" << cd.gold << " G\n";
+    for (const auto& item : ItemCatalog::getAllItems()) {
+        std::string tag = (item.type == ItemType::Consumable) ? "消耗品"
+                        : (item.type == ItemType::Weapon ? "武器" : "防具");
+        oss << "  [" << item.id << "] " << item.name << " (" << tag << ") - "
+            << item.price << " G | " << item.description << "\n";
+    }
+    sendMessage(Protocol::buildMessage(Protocol::S2C_PANEL, {"冒险者商店", oss.str()}));
+}
+
+void ClientHandler::handleBuy(const std::vector<std::string>& params) {
+    if (params.empty() || params[0].empty()) {
+        sendMessage(Protocol::buildResponse(false, "请提供商品 ID（例如 hp_potion / iron_sword）"));
+        return;
+    }
+    if (getState() != ClientState::Lobby) {
+        sendMessage(Protocol::buildResponse(false, "请在游戏大厅中购买物品"));
+        return;
+    }
+
+    std::string msg;
+    bool ok = m_server->getDatabase()->buyItem(getUserId(), params[0], msg);
+    sendMessage(Protocol::buildResponse(ok, msg));
+}
+
+void ClientHandler::handleRank() {
+    auto entries = m_server->getDatabase()->getLeaderboard(10);
+    std::ostringstream oss;
+    if (entries.empty()) {
+        oss << "暂无排行数据。\n";
+    } else {
+        int rank = 1;
+        for (const auto& e : entries) {
+            oss << "#" << rank++ << " " << e.username
+                << " (" << e.className << " Lv." << e.level << ") - "
+                << e.wins << "胜/" << e.losses << "负 | " << e.gold << " G\n";
+        }
+    }
+    sendMessage(Protocol::buildMessage(Protocol::S2C_PANEL, {"英雄排行榜 Top 10", oss.str()}));
+}
+
 void ClientHandler::handleBattleAction(const std::vector<std::string>& params) {
     if (params.size() < 2) {
         sendMessage(Protocol::buildResponse(false, "参数无效"));
@@ -362,6 +502,17 @@ void ClientHandler::handleBattleAction(const std::vector<std::string>& params) {
 
     if (getState() != ClientState::InBattle) {
         sendMessage(Protocol::buildResponse(false, "你当前不在战斗中"));
+        return;
+    }
+
+    int roomId = getBattleRoomId();
+
+    // 支持战斗中使用道具：C2S_ACTION|ITEM|hp_potion
+    if (params[0] == "ITEM") {
+        bool ok = m_server->getBattleManager()->handleBattleItem(roomId, getUsername(), params[1]);
+        if (!ok) {
+            sendMessage(Protocol::buildResponse(false, "道具使用失败，请重新选择行动"));
+        }
         return;
     }
 
@@ -374,13 +525,11 @@ void ClientHandler::handleBattleAction(const std::vector<std::string>& params) {
     }
 
     const std::string& targetName = params[1];
-    int roomId = getBattleRoomId();
-
     bool success = m_server->getBattleManager()->handleBattleAction(
         roomId, getUsername(), skillIndex, targetName);
 
     if (!success) {
-        sendMessage(Protocol::buildResponse(false, "无效的战斗行动"));
+        sendMessage(Protocol::buildResponse(false, "无效的战斗行动，请重新选择"));
     }
 }
 
