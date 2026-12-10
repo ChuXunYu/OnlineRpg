@@ -17,8 +17,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $stagedFiles = @()
 if (Test-Path $StageDir) {
-    $stagedFiles = Get-ChildItem -Path $StageDir -Filter "*.yml" -File
-    $stagedFiles += Get-ChildItem -Path $StageDir -Filter "*.yaml" -File
+    $stagedFiles = @(Get-ChildItem -Path $StageDir -File | Where-Object { $_.Extension -in @(".yml", ".yaml") })
 }
 
 if ($stagedFiles.Count -gt 0) {
