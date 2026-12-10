@@ -1,28 +1,29 @@
 #include "Skills.h"
 #include "Characters.h"
 #include <sstream>
-#include <random>
-
-// 随机数生成器
-static std::random_device rd;
-static std::mt19937 gen(rd());
 
 // ===== NormalAttack 实现 =====
 
 NormalAttack::NormalAttack() {
     m_name = "NormalAttack";
-    m_description = "Basic attack";
+    m_description = "普通攻击，战士使用可额外获得 15 点怒气";
     m_manaCost = 0;
     m_cooldown = 0;
 }
 
 std::string NormalAttack::execute(ICharacter& caster, ICharacter& target) {
-    int damage = caster.getAttack();
-    target.takeDamage(damage);
-    
+    int rawDamage = caster.getAttack();
+    int hpBefore = target.getHp();
+    target.takeDamage(rawDamage);
+    int actualDamage = hpBefore - target.getHp();
+
+    if (auto* warrior = dynamic_cast<Warrior*>(&caster)) {
+        warrior->addRage(15);
+    }
+
     std::ostringstream oss;
-    oss << caster.getName() << " attacks " << target.getName() 
-        << " for " << damage << " damage!";
+    oss << caster.getName() << " 对 " << target.getName()
+        << " 发动普通攻击，造成 " << actualDamage << " 点实际伤害！";
     return oss.str();
 }
 
@@ -30,24 +31,30 @@ std::string NormalAttack::execute(ICharacter& caster, ICharacter& target) {
 
 HeavyStrike::HeavyStrike() {
     m_name = "HeavyStrike";
-    m_description = "Powerful strike consuming rage";
-    m_manaCost = 10;
-    m_cooldown = 0;
+    m_description = "消耗 20 点怒气，造成 1.5 倍伤害";
+    m_manaCost = 0;
+    m_cooldown = 1;
+}
+
+bool HeavyStrike::canExecute(const ICharacter& caster) const {
+    const auto* warrior = dynamic_cast<const Warrior*>(&caster);
+    return warrior != nullptr && warrior->getRage() >= RAGE_COST;
 }
 
 std::string HeavyStrike::execute(ICharacter& caster, ICharacter& target) {
-    Warrior* warrior = dynamic_cast<Warrior*>(&caster);
-    if (!warrior || !caster.consumeMana(m_manaCost)) {
-        return caster.getName() + " failed to use " + m_name + "!";
+    auto* warrior = dynamic_cast<Warrior*>(&caster);
+    if (!warrior || !warrior->consumeRage(RAGE_COST)) {
+        return caster.getName() + " 怒气不足，无法使用 [重击]！";
     }
-    
-    // 造成 1.5 倍伤害
-    int damage = static_cast<int>(caster.getAttack() * 1.5);
-    target.takeDamage(damage);
-    
+
+    int rawDamage = static_cast<int>(caster.getAttack() * 1.5);
+    int hpBefore = target.getHp();
+    target.takeDamage(rawDamage);
+    int actualDamage = hpBefore - target.getHp();
+
     std::ostringstream oss;
-    oss << caster.getName() << " uses [Heavy Strike] on " << target.getName()
-        << " for " << damage << " damage!";
+    oss << caster.getName() << " 对 " << target.getName()
+        << " 使用 [重击]，造成 " << actualDamage << " 点实际伤害！";
     return oss.str();
 }
 
@@ -55,22 +62,24 @@ std::string HeavyStrike::execute(ICharacter& caster, ICharacter& target) {
 
 DefensiveStance::DefensiveStance() {
     m_name = "DefensiveStance";
-    m_description = "Heal and boost defense";
+    m_description = "回复 20 点生命并提升 8 点防御（持续 2 回合）";
     m_manaCost = 15;
-    m_cooldown = 0;
+    m_cooldown = 2;
 }
 
-std::string DefensiveStance::execute(ICharacter& caster, ICharacter& target) {
+std::string DefensiveStance::execute(ICharacter& caster, ICharacter& /*target*/) {
     if (!caster.consumeMana(m_manaCost)) {
-        return caster.getName() + " failed to use " + m_name + "!";
+        return caster.getName() + " 魔法值不足，无法使用 [防御姿态]！";
     }
-    
-    int healAmount = 20;
-    caster.heal(healAmount);
-    
+
+    int hpBefore = caster.getHp();
+    caster.heal(20);
+    int actualHeal = caster.getHp() - hpBefore;
+    caster.applyDefenseBuff(8, 2);
+
     std::ostringstream oss;
-    oss << caster.getName() << " uses [Defensive Stance] and heals " 
-        << healAmount << " HP!";
+    oss << caster.getName() << " 进入 [防御姿态]，回复 "
+        << actualHeal << " 点生命并提升 8 点防御（2回合）！";
     return oss.str();
 }
 
@@ -78,23 +87,24 @@ std::string DefensiveStance::execute(ICharacter& caster, ICharacter& target) {
 
 Fireball::Fireball() {
     m_name = "Fireball";
-    m_description = "Launch a fireball";
+    m_description = "消耗 20 MP，造成 1.8 倍魔法伤害";
     m_manaCost = 20;
-    m_cooldown = 0;
+    m_cooldown = 1;
 }
 
 std::string Fireball::execute(ICharacter& caster, ICharacter& target) {
     if (!caster.consumeMana(m_manaCost)) {
-        return caster.getName() + " failed to use " + m_name + "!";
+        return caster.getName() + " 魔法值不足，无法施放 [火球术]！";
     }
-    
-    // 造成 1.8 倍魔法伤害
-    int damage = static_cast<int>(caster.getAttack() * 1.8);
-    target.takeDamage(damage);
-    
+
+    int rawDamage = static_cast<int>(caster.getAttack() * 1.8);
+    int hpBefore = target.getHp();
+    target.takeDamage(rawDamage);
+    int actualDamage = hpBefore - target.getHp();
+
     std::ostringstream oss;
-    oss << caster.getName() << " casts [Fireball] at " << target.getName()
-        << " for " << damage << " magic damage!";
+    oss << caster.getName() << " 对 " << target.getName()
+        << " 施放 [火球术]，造成 " << actualDamage << " 点实际伤害！";
     return oss.str();
 }
 
@@ -102,22 +112,25 @@ std::string Fireball::execute(ICharacter& caster, ICharacter& target) {
 
 FrostNova::FrostNova() {
     m_name = "FrostNova";
-    m_description = "Freeze enemies in an area";
+    m_description = "消耗 25 MP，造成 1.3 倍伤害并降低目标 3 点速度（2回合）";
     m_manaCost = 25;
-    m_cooldown = 0;
+    m_cooldown = 2;
 }
 
 std::string FrostNova::execute(ICharacter& caster, ICharacter& target) {
     if (!caster.consumeMana(m_manaCost)) {
-        return caster.getName() + " failed to use " + m_name + "!";
+        return caster.getName() + " 魔法值不足，无法施放 [冰霜新星]！";
     }
-    
-    int damage = static_cast<int>(caster.getAttack() * 1.3);
-    target.takeDamage(damage);
-    
+
+    int rawDamage = static_cast<int>(caster.getAttack() * 1.3);
+    int hpBefore = target.getHp();
+    target.takeDamage(rawDamage);
+    int actualDamage = hpBefore - target.getHp();
+    target.applySpeedPenalty(3, 2);
+
     std::ostringstream oss;
-    oss << caster.getName() << " casts [Frost Nova] on " << target.getName()
-        << " for " << damage << " frost damage!";
+    oss << caster.getName() << " 对 " << target.getName()
+        << " 施放 [冰霜新星]，造成 " << actualDamage << " 点实际伤害并降低其速度！";
     return oss.str();
 }
 
@@ -125,23 +138,27 @@ std::string FrostNova::execute(ICharacter& caster, ICharacter& target) {
 
 ArcaneShield::ArcaneShield() {
     m_name = "ArcaneShield";
-    m_description = "Create a protective shield";
+    m_description = "消耗 30 MP，获得 30 点奥术护盾";
     m_manaCost = 30;
-    m_cooldown = 0;
+    m_cooldown = 2;
 }
 
-std::string ArcaneShield::execute(ICharacter& caster, ICharacter& target) {
-    Mage* mage = dynamic_cast<Mage*>(&caster);
+bool ArcaneShield::canExecute(const ICharacter& caster) const {
+    return dynamic_cast<const Mage*>(&caster) != nullptr && caster.getMp() >= m_manaCost;
+}
+
+std::string ArcaneShield::execute(ICharacter& caster, ICharacter& /*target*/) {
+    auto* mage = dynamic_cast<Mage*>(&caster);
     if (!mage || !caster.consumeMana(m_manaCost)) {
-        return caster.getName() + " failed to use " + m_name + "!";
+        return caster.getName() + " 魔法值不足，无法施放 [奥术护盾]！";
     }
-    
+
     int shieldAmount = 30;
     mage->addShield(shieldAmount);
-    
+
     std::ostringstream oss;
-    oss << caster.getName() << " creates [Arcane Shield] absorbing " 
-        << shieldAmount << " damage!";
+    oss << caster.getName() << " 施放 [奥术护盾]，获得 "
+        << shieldAmount << " 点护盾（当前护盾：" << mage->getShield() << "）！";
     return oss.str();
 }
 
@@ -149,21 +166,22 @@ std::string ArcaneShield::execute(ICharacter& caster, ICharacter& target) {
 
 Heal::Heal() {
     m_name = "Heal";
-    m_description = "Restore health";
+    m_description = "消耗 15 MP，回复 30 点生命";
     m_manaCost = 15;
-    m_cooldown = 0;
+    m_cooldown = 1;
 }
 
 std::string Heal::execute(ICharacter& caster, ICharacter& target) {
     if (!caster.consumeMana(m_manaCost)) {
-        return caster.getName() + " failed to use " + m_name + "!";
+        return caster.getName() + " 魔法值不足，无法施放 [治疗术]！";
     }
-    
-    int healAmount = 30;
-    target.heal(healAmount);
-    
+
+    int hpBefore = target.getHp();
+    target.heal(30);
+    int actualHeal = target.getHp() - hpBefore;
+
     std::ostringstream oss;
-    oss << caster.getName() << " casts [Heal] on " << target.getName()
-        << " restoring " << healAmount << " HP!";
+    oss << caster.getName() << " 对 " << target.getName()
+        << " 施放 [治疗术]，回复 " << actualHeal << " 点生命！";
     return oss.str();
 }

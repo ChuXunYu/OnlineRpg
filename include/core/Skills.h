@@ -1,6 +1,5 @@
 #pragma once
 #include "ICharacter.h"
-#include <random>
 
 /**
  * @brief 普通攻击技能
@@ -8,57 +7,61 @@
 class NormalAttack : public ISkill {
 public:
     NormalAttack();
-    virtual std::string execute(ICharacter& caster, ICharacter& target) override;
+    std::string execute(ICharacter& caster, ICharacter& target) override;
 };
 
 /**
  * @brief 战士技能: 重击
- * 造成高额伤害，消耗怒气
+ * 消耗 20 怒气，造成 1.5 倍物理伤害
  */
 class HeavyStrike : public ISkill {
 public:
+    static constexpr int RAGE_COST = 20;
+
     HeavyStrike();
-    virtual std::string execute(ICharacter& caster, ICharacter& target) override;
+    bool canExecute(const ICharacter& caster) const override;
+    std::string execute(ICharacter& caster, ICharacter& target) override;
 };
 
 /**
  * @brief 战士技能: 防御姿态
- * 大幅提升防御，回复少量生命
+ * 提升防御力 (+8 持续 2 回合) 并回复 20 生命
  */
 class DefensiveStance : public ISkill {
 public:
     DefensiveStance();
-    virtual std::string execute(ICharacter& caster, ICharacter& target) override;
+    std::string execute(ICharacter& caster, ICharacter& target) override;
 };
 
 /**
  * @brief 法师技能: 火球术
- * 造成魔法伤害
+ * 造成 1.8 倍魔法伤害
  */
 class Fireball : public ISkill {
 public:
     Fireball();
-    virtual std::string execute(ICharacter& caster, ICharacter& target) override;
+    std::string execute(ICharacter& caster, ICharacter& target) override;
 };
 
 /**
  * @brief 法师技能: 冰霜新星
- * 造成伤害并降低目标速度
+ * 造成 1.3 倍冰霜伤害并降低目标速度 (-3 持续 2 回合)
  */
 class FrostNova : public ISkill {
 public:
     FrostNova();
-    virtual std::string execute(ICharacter& caster, ICharacter& target) override;
+    std::string execute(ICharacter& caster, ICharacter& target) override;
 };
 
 /**
  * @brief 法师技能: 奥术护盾
- * 为自己添加法力护盾
+ * 为自己添加 30 点法力护盾
  */
 class ArcaneShield : public ISkill {
 public:
     ArcaneShield();
-    virtual std::string execute(ICharacter& caster, ICharacter& target) override;
+    bool canExecute(const ICharacter& caster) const override;
+    std::string execute(ICharacter& caster, ICharacter& target) override;
 };
 
 /**
@@ -68,5 +71,5 @@ public:
 class Heal : public ISkill {
 public:
     Heal();
-    virtual std::string execute(ICharacter& caster, ICharacter& target) override;
+    std::string execute(ICharacter& caster, ICharacter& target) override;
 };
