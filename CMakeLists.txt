@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.15)
-project(OnlineRpg VERSION 1.0.0 LANGUAGES C CXX)
+project(OnlineRpg VERSION 2.0.0 LANGUAGES C CXX)
 
 # 设置C++标准
 set(CMAKE_CXX_STANDARD 17)
@@ -45,12 +45,16 @@ else()
     message(STATUS "Using SQLite amalgamation: ${SQLITE_SRC}")
 endif()
 
-# 核心库 (Core: 多态、模板+链表)
+# 核心库 (Core: 多态、四大职业、PvE 怪物 AI、道具/副本目录、模板链表)
 set(CORE_SOURCES
     src/core/ICharacter.cpp
     src/core/ISkill.cpp
+    src/core/ItemCatalog.cpp
     src/core/Warrior.cpp
     src/core/Mage.cpp
+    src/core/Assassin.cpp
+    src/core/Paladin.cpp
+    src/core/Monster.cpp
     src/core/Skills.cpp
 )
 
@@ -81,13 +85,13 @@ set(CLIENT_SOURCES
 add_library(core STATIC ${CORE_SOURCES})
 
 add_library(common STATIC ${COMMON_SOURCES})
-target_link_libraries(common ${SQLITE_LIBS} ${PLATFORM_LIBS})
+target_link_libraries(common core ${SQLITE_LIBS} ${PLATFORM_LIBS})
 
 add_executable(server ${SERVER_SOURCES})
 target_link_libraries(server core common ${SQLITE_LIBS} ${PLATFORM_LIBS})
 
 add_executable(client ${CLIENT_SOURCES})
-target_link_libraries(client core common ${PLATFORM_LIBS})
+target_link_libraries(client core common ${SQLITE_LIBS} ${PLATFORM_LIBS})
 
 # 单元测试
 enable_testing()
@@ -113,10 +117,3 @@ endif()
 install(TARGETS server client
     RUNTIME DESTINATION bin
 )
-
-message(STATUS "========================================")
-message(STATUS "Project: ${PROJECT_NAME}")
-message(STATUS "Version: ${PROJECT_VERSION}")
-message(STATUS "C++ Standard: ${CMAKE_CXX_STANDARD}")
-message(STATUS "Build Type: ${CMAKE_BUILD_TYPE}")
-message(STATUS "========================================")

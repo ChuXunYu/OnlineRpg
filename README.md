@@ -1,156 +1,50 @@
-# OnlineRpg - C++ 在线回合制对战游戏
+# OnlineRpg v2.0 — C++ 在线回合制 RPG 对战与副本游戏
 
-## 项目简介
+基于纯 C++17 + 原生 Socket（Winsock/POSIX）+ SQLite3 构建的多人在线终端 RPG 游戏，支持 **PvE 冒险副本** 与 **PvP 实时决斗**，无需任何第三方网络或 UI 依赖。
 
-本项目是一个基于 C/S 架构的在线回合制对战游戏，使用纯 C++ 开发，控制台界面。
+## 核心玩法与特性 (v2.0)
 
-## 🚀 快速开始
+- **四大差异化职业（各 4 个技能 + 专属机制与被动天赋）**
+  - **Warrior（战士）**：怒气机制，受击与普攻回怒；低血量触发被动「钢铁意志」（防御 +30%）；技能涵盖雷霆重击（眩晕）、钢铁壁垒（回血+铁壁）、狂暴顺劈（流血）。
+  - **Mage（法师）**：奥术护盾机制，每回合被动「魔力涌动」自动回蓝；技能涵盖烈焰火球（灼烧）、冰霜新星（减速+冰冻）、奥术护盾（护盾+净化）。
+  - **Assassin（刺客）**：能量与连击点爆发机制，高暴击/高闪避；技能涵盖淬毒之刃（剧毒）、暗影步（高闪避+下次必暴）、剔骨终结（消耗连击点爆发）。
+  - **Paladin（圣骑士）**：攻守兼备，施放技能触发被动「圣光庇护」自愈；技能涵盖制裁之锤（眩晕）、圣光术（强疗+净化）、祝福护佑（铁壁+再生）。
+- **深度回合制战斗引擎**
+  - 支持 **暴击、闪避、灼烧、中毒、流血、再生、铁壁、狂怒、减速、暗影闪避、眩晕、必暴** 等 10 种状态效果。
+  - 支持每技能独立冷却追踪与资源校验（冷却中或资源不足时拒绝施放且不浪费当前回合）。
+  - 支持战斗中随时饮用 **生命药水 / 魔法药水**。
+- **PvE 冒险副本 + PvP 决斗双模式**
+  - 单人即可随时挑战 4 阶递进副本：**哥布林掠夺者 (Lv.1)**、**狂暴兽人督军 (Lv.3)**、**寒冰巫妖·凯尔 (Lv.5)**、**炎魔古龙·伊格尼斯 (Lv.8 Boss)**，怪物配备智能技能 AI 与低血狂暴机制。
+  - 支持大厅实时聊天、在线玩家列表与 PvP 邀请决斗。
+- **RPG 成长、经济、装备与排行榜（SQLite 持久化）**
+  - 战后自动结算经验、金币、胜负战绩与升级属性成长。
+  - 内置冒险者商店，可购买药水以及 8 件不同档次的武器与防具（自动装备并实时生效于战斗属性）。
+  - 实时英雄排行榜 Top 10。
+- **ANSI 彩色终端 HUD**
+  - 战斗中实时显示双方可视化 HP/MP 进度条、专属资源、状态标签以及当前职业技能冷却状态面板。
+- **工程与安全保障**
+  - 账号密码采用加盐 **PBKDF2-SHA256** 哈希存储；网络协议支持反斜杠转义防注入；全链路并发安全并支持优雅关闭。
+  - 完整保留 C++ 教学核心技术点：多态（`ICharacter`/`ISkill`）、泛型手写链表 Rule of 5（`HistoryLog<T>`）、STL 并发容器与 CTest 单元测试。
 
-### 1. 启动服务器
+## 快速构建与运行
+
+### Linux / macOS
 ```bash
-cd /mnt/e/50425/Documents/Github/OnlineRpg
-./build/bin/server
-```
-
-### 2. 启动客户端（新开终端）
-```bash
-cd /mnt/e/50425/Documents/Github/OnlineRpg
-./build/bin/client
-```
-
-### 3. 开始游戏
-1. 注册账号 → 2. 登录 → 3. 创建角色 → 4. 进入大厅 → 5. 战斗！
-
-📖 **详细游戏指南**: 查看 [`如何运行和游戏.md`](如何运行和游戏.md)
-
-## 核心技术
-
-- **多态**: ICharacter 和 ISkill 抽象基类
-- **模板 + 链表**: 手写 HistoryLog<T> 泛型链表
-- **STL**: std::map, std::vector, std::thread, std::mutex
-- **网络编程**: 原生 Socket API (Winsock/POSIX)
-- **数据库**: SQLite3
-
-## 系统要求
-
-- C++17 或更高版本
-- CMake 3.15+
-- SQLite3 (可选，项目包含 amalgamation 版本)
-
-### Windows
-- Visual Studio 2019+ 或 MinGW
-- Windows 7+
-
-### Linux
-- GCC 7+ 或 Clang 5+
-- POSIX Sockets
-
-## 项目结构
-
-```
-OnlineRpg/
-├── include/          # 头文件
-│   ├── core/        # 核心类 (多态、模板)
-│   ├── common/      # 通用类 (网络、数据库)
-│   ├── server/      # 服务器类
-│   └── client/      # 客户端类
-├── src/             # 源文件
-│   ├── core/
-│   ├── common/
-│   ├── server/
-│   └── client/
-├── lib/             # 第三方库 (SQLite3)
-├── data/            # 数据文件 (数据库)
-├── build/           # 构建目录
-└── docs/            # 文档
-```
-
-## 构建步骤
-
-### Windows (Visual Studio)
-
-```powershell
-# 创建构建目录
-mkdir build
-cd build
-
-# 生成 Visual Studio 项目
-cmake ..
-
-# 构建
-cmake --build . --config Release
-
-# 运行
-.\bin\Release\server.exe
-.\bin\Release\client.exe
-```
-
-### Windows (MinGW)
-
-```powershell
-mkdir build
-cd build
-cmake -G "MinGW Makefiles" ..
+mkdir -p build && cd build
+cmake .. -DCMAKE_BUILD_TYPE=Release
 cmake --build .
-.\bin\server.exe
-.\bin\client.exe
+ctest --output-on-failure
+
+# 启动服务器（默认端口 8888）
+./bin/server 8888
+
+# 新开终端启动客户端
+./bin/client 127.0.0.1 8888
 ```
 
-### Linux
-
-```bash
-mkdir build
-cd build
-cmake ..
-make -j$(nproc)
-./bin/server
-./bin/client
+### Windows (PowerShell + MinGW)
+```powershell
+.\build.ps1
+.\build\bin\server.exe
+.\build\bin\client.exe
 ```
-
-## 使用说明
-
-### 启动服务器
-
-```bash
-./bin/server [port]
-# 默认端口: 8888
-```
-
-### 启动客户端
-
-```bash
-./bin/client [server_ip] [port]
-# 默认: localhost:8888
-```
-
-### 游戏操作
-
-1. **注册/登录**: 启动客户端后选择注册或登录
-2. **大厅聊天**: 直接输入消息发送
-3. **查看玩家**: 输入 `/list` 查看在线玩家
-4. **发起对战**: 输入 `/invite <玩家名>` 邀请对战
-5. **战斗**: 轮到自己时输入技能编号进行攻击
-
-## 功能特性
-
-- ✅ 用户注册/登录 (数据库持久化)
-- ✅ 游戏大厅 (公共聊天)
-- ✅ 在线玩家列表
-- ✅ 1v1 对战邀请
-- ✅ 回合制战斗系统
-- ✅ 多职业系统 (战士、法师)
-- ✅ 技能系统
-- ✅ 战斗回放
-
-## 开发计划
-
-请参阅项目文档：
-- [项目愿景与范围.md](项目愿景与范围.md)
-- [详细需求规格.md](详细需求规格.md)
-- [系统架构设计.md](系统架构设计.md)
-- [关键模块与接口.md](关键模块与接口.md)
-- [验收标准.md](验收标准.md)
-
-## 许可证
-
-本项目仅用于学习目的。

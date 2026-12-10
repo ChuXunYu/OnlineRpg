@@ -5,17 +5,29 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
+
+struct BattleSkillView {
+    int index = 0;
+    std::string displayName;
+    std::string costText;
+    int cooldownRemain = 0;
+    bool usable = true;
+};
+
+struct BattleSnapshot {
+    bool valid = false;
+    std::string myName, myClass, myRes, myTags;
+    int myLevel = 1, myHp = 0, myMaxHp = 1, myMp = 0, myMaxMp = 1;
+    std::string oppName, oppClass, oppRes, oppTags;
+    int oppLevel = 1, oppHp = 0, oppMaxHp = 1, oppMp = 0, oppMaxMp = 1;
+    int hpPotions = 0;
+    int mpPotions = 0;
+    std::vector<BattleSkillView> skills;
+};
 
 /**
- * @brief 游戏客户端
- *
- * 技术点:
- * 1. STL - std::thread (多线程)
- * 2. 网络编程 - Socket Client
- *
- * 设计:
- * - 主线程: 处理用户输入和发送
- * - 接收线程: 处理服务器消息接收和显示
+ * @brief 游戏客户端 (OnlineRpg v2.0 彩色终端界面 + 实时技能冷却面板)
  */
 class GameClient {
 private:
@@ -31,6 +43,7 @@ private:
     mutable std::mutex m_stateMutex;
     mutable std::mutex m_ioMutex;
     std::string m_username;
+    BattleSnapshot m_battleSnapshot;
     std::atomic<bool> m_inBattle;
     std::atomic<bool> m_waitingForTurn;
 
@@ -46,6 +59,7 @@ public:
 private:
     void recvLoop();
     void handleServerMessage(const std::string& message);
+    void parseBattleState(const std::vector<std::string>& params);
 
     void showMainMenu();
     void showLobbyMenu();
@@ -58,6 +72,9 @@ private:
 
     std::string getUsername() const;
     void setUsername(const std::string& username);
+
+    void renderBattleHudLocked(const BattleSnapshot& snap) const;
+    static std::string renderBar(int current, int maxVal, int width, const char* colorCode);
 
     void showPrompt();
     void showPromptLocked();

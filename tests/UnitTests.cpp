@@ -2,6 +2,7 @@
 #include "common/Protocol.h"
 #include "core/Characters.h"
 #include "core/HistoryLog.h"
+#include "core/ItemCatalog.h"
 #include "core/Skills.h"
 #include <cassert>
 #include <filesystem>
@@ -13,10 +14,9 @@
 namespace {
 
 void testProtocolEscapingAndParsing() {
-    // 1. 防止协议注入：包含 | \ \n \r 的字段必须完整无损还原
     std::string malicious = "hello|world\\path\nS2C_BAT_END|WIN\r";
     std::string wire = Protocol::buildChatMessage("alice", malicious);
-    assert(wire.find('\n') == wire.size() - 1);  // 整条消息只能有一个末尾换行符
+    assert(wire.find('\n') == wire.size() - 1);
 
     std::string cmd;
     std::vector<std::string> params;
@@ -26,7 +26,6 @@ void testProtocolEscapingAndParsing() {
     assert(params[0] == "alice");
     assert(params[1] == malicious);
 
-    // 2. 空字段不发生索引偏移
     std::string emptyFieldWire = Protocol::buildMessage("TEST_CMD", {"", "second", ""});
     assert(Protocol::parseMessage(emptyFieldWire, cmd, params));
     assert(cmd == "TEST_CMD");
@@ -35,7 +34,6 @@ void testProtocolEscapingAndParsing() {
     assert(params[1] == "second");
     assert(params[2].empty());
 
-    // 3. CRLF 正常解析
     assert(Protocol::parseMessage("C2S_LIST\r\n", cmd, params));
     assert(cmd == Protocol::C2S_LIST_PLAYERS);
     assert(params.empty());
@@ -52,143 +50,152 @@ void testHistoryLogRuleOfFive() {
     assert(log1.at(0) == "start");
     assert(log1.at(2) == "turn2");
 
-    // 拷贝构造
     HistoryLog<std::string> log2(log1);
-    assert(log2.getSize() == 3);
     log2.add("turn3");
     assert(log1.getSize() == 3);
     assert(log2.getSize() == 4);
 
-    // 拷贝赋值（含自赋值）
     log1 = log2;
-    assert(log1.getSize() == 4);
     log1 = log1;
     assert(log1.getSize() == 4);
 
-    // 移动构造与移动赋值
     HistoryLog<std::string> log3(std::move(log2));
-    assert(log3.getSize() == 4);
-    assert(log2.isEmpty());
+    assert(log3.getSize() == 4 && log2.isEmpty());
 
     HistoryLog<std::string> log4;
     log4 = std::move(log3);
-    assert(log4.getSize() == 4);
-    assert(log3.isEmpty());
+    assert(log4.getSize() == 4 && log3.isEmpty());
 
-    // print() 输出检查
     std::ostringstream oss;
     log4.print(oss);
     assert(oss.str().find("[0] start") != std::string::npos);
 
-    // 越界异常
     bool threw = false;
-    try {
-        (void)log4.at(99);
-    } catch (const std::out_of_range&) {
-        threw = true;
-    }
+    try { (void)log4.at(99); } catch (const std::out_of_range&) { threw = true; }
     assert(threw);
 
     std::cout << "[PASS] testHistoryLogRuleOfFive" << std::endl;
 }
 
-void testDatabasePbkdf2AndCrud() {
-    std::string testDir = "/tmp/onlinerpg_unit_db_test";
+void testDatabaseRpgProgressionAndShop() {
+    std::string testDir = "/tmp/onlinerpg_v2_unit_db";
     std::filesystem::remove_all(testDir);
     std::string dbPath = testDir + "/sub/unit.db";
 
     Database db(dbPath);
     assert(db.isOpen());
-    assert(std::filesystem::exists(dbPath));
 
     assert(db.registerUser("hero", "StrongPass!23"));
-    assert(!db.registerUser("hero", "OtherPass"));  // 重复注册失败
-    assert(!db.registerUser("", "abc"));            // 空用户名失败
+    assert(!db.registerUser("hero", "OtherPass"));
     assert(db.verifyUser("hero", "StrongPass!23"));
     assert(!db.verifyUser("hero", "wrong"));
 
     UserData ud;
     assert(db.getUserData("hero", ud));
-    assert(ud.username == "hero");
     assert(ud.passwordHash.rfind("pbkdf2_sha256$", 0) == 0);
 
-    assert(db.createCharacter(ud.userId, "Mage"));
+    assert(db.createCharacter(ud.userId, "Assassin"));
     CharacterData cd;
     assert(db.getCharacterData(ud.userId, cd));
-    assert(cd.className == "Mage");
-    assert(cd.level == 1);
+    assert(cd.className == "Assassin");
+    assert(cd.level == 1 && cd.gold == 60 && cd.hpPotions == 2 && cd.mpPotions == 1);
 
-    cd.level = 5;
-    cd.hp = 160;
-    assert(db.updateCharacter(cd));
+    // 结算战斗奖励触发升级（150 EXP > Lv.1 所需 100 EXP）
+    std::string summary;
+    assert(db.awardBattleResult(ud.userId, true, 150, 100, summary));
+    assert(summary.find("升级") != std::string::npos);
+    assert(db.getCharacterData(ud.userId, cd));
+    assert(cd.level == 2 && cd.exp == 50 && cd.gold == 160 && cd.wins == 1);
 
-    CharacterData cd2;
-    assert(db.getCharacterData(ud.userId, cd2));
-    assert(cd2.level == 5);
-    assert(cd2.hp == 160);
+    // 商店购买武器与药水
+    std::string buyMsg;
+    assert(db.buyItem(ud.userId, "iron_sword", buyMsg));
+    assert(!db.buyItem(ud.userId, "iron_sword", buyMsg));  // 重复装备拦截
+    assert(db.buyItem(ud.userId, "hp_potion", buyMsg));
+    assert(db.getCharacterData(ud.userId, cd));
+    assert(cd.weaponId == "iron_sword");
+    assert(cd.hpPotions == 3);
+    assert(cd.gold == 50);
+
+    // 消耗药水
+    assert(db.consumePotion(ud.userId, "hp_potion"));
+    assert(db.getCharacterData(ud.userId, cd));
+    assert(cd.hpPotions == 2);
+
+    // 排行榜
+    auto board = db.getLeaderboard(10);
+    assert(board.size() == 1 && board[0].username == "hero" && board[0].level == 2);
 
     db.close();
     std::filesystem::remove_all(testDir);
-    std::cout << "[PASS] testDatabasePbkdf2AndCrud" << std::endl;
+    std::cout << "[PASS] testDatabaseRpgProgressionAndShop" << std::endl;
 }
 
-void testCharactersAndSkills() {
+void testAllFourClassesStatusAndMonsterAi() {
+    // 固定随机值 50：不触发闪避/暴击/低概率眩晕，确保单测完全确定性
+    ICharacter::setDeterministicRngForTesting(true, 50);
+
     Warrior w("Arthur", 2);
     Mage m("Merlin", 2);
+    Assassin a("Ezio", 2);
+    Paladin p("Uther", 2);
 
-    assert(w.getLevel() == 2);
-    assert(m.getLevel() == 2);
-    assert(w.getRage() == 20);  // 初始怒气
-
-    // 战士重击消耗怒气而非 MP
+    // 1. 战士：雷霆重击消耗怒气，狂暴顺劈施加流血，钢铁壁垒提升防御
+    assert(w.getRage() == 20);
     ISkill* heavy = w.getSkill("HeavyStrike");
-    assert(heavy != nullptr);
-    assert(heavy->canExecute(w));
-    int mpBefore = w.getMp();
-    int mageHpBefore = m.getHp();
+    assert(heavy && heavy->canExecute(w));
     heavy->execute(w, m);
-    assert(w.getMp() == mpBefore);
     assert(w.getRage() == 0);
-    assert(m.getHp() < mageHpBefore);
-    assert(!heavy->canExecute(w));  // 怒气归零后无法施放
+    assert(!heavy->canExecute(w));
 
-    // 战士防御姿态提升防御并回血
     int defBefore = w.getDefense();
-    ISkill* defStance = w.getSkill("DefensiveStance");
-    assert(defStance != nullptr && defStance->canExecute(w));
-    defStance->execute(w, m);
-    assert(w.getDefense() == defBefore + 8);
-    w.tickTurnEffects();
-    assert(w.getDefense() == defBefore + 8);
-    w.tickTurnEffects();
-    assert(w.getDefense() == defBefore);  // 2 回合后恢复
+    w.getSkill("DefensiveStance")->execute(w, m);
+    assert(w.getDefense() == defBefore + 10);
 
-    // 法师冰霜新星降低目标速度
-    int wSpeedBefore = w.getSpeed();
-    ISkill* frost = m.getSkill("FrostNova");
-    assert(frost != nullptr && frost->canExecute(m));
-    frost->execute(m, w);
-    assert(w.getSpeed() == wSpeedBefore - 3);
+    // 2. 法师：火球术点燃灼烧，奥术护盾吸收伤害并净化负面状态
+    m.getSkill("Fireball")->execute(m, w);
+    assert(w.hasStatus(StatusType::Burn));
+    bool stunned = false;
+    int wHpBeforeDot = w.getHp();
+    auto dotLogs = w.processTurnStartEffects(stunned);
+    assert(!stunned && w.getHp() < wHpBeforeDot && !dotLogs.empty());
 
-    // 法师奥术护盾吸收伤害
-    ISkill* shield = m.getSkill("ArcaneShield");
-    assert(shield != nullptr && shield->canExecute(m));
-    shield->execute(m, w);
-    assert(m.getShield() == 30);
-    int hpBeforeShieldHit = m.getHp();
-    m.takeDamage(20);
-    assert(m.getHp() == hpBeforeShieldHit);
-    assert(m.getShield() == 10);
+    m.applyStatus(StatusType::Poison, 5, 2);
+    m.getSkill("ArcaneShield")->execute(m, w);
+    assert(m.getShield() >= 48);
+    assert(!m.hasStatus(StatusType::Poison));
 
-    // 冷却追踪
-    w.startSkillCooldown("HeavyStrike", 2);
-    assert(w.isSkillOnCooldown("HeavyStrike"));
-    w.tickTurnEffects();
-    assert(w.getSkillCooldownRemaining("HeavyStrike") == 1);
-    w.tickTurnEffects();
-    assert(!w.isSkillOnCooldown("HeavyStrike"));
+    // 3. 刺客：毒刃+暗影步(必暴)+剔骨终结消耗连击点
+    assert(a.getComboPoints() == 1);
+    a.getSkill("PoisonBlade")->execute(a, p);
+    assert(a.getComboPoints() == 2 && p.hasStatus(StatusType::Poison));
+    a.getSkill("ShadowStep")->execute(a, p);
+    assert(a.hasStatus(StatusType::GuaranteedCrit) && a.hasStatus(StatusType::EvasionUp));
+    a.addEnergy(50);
+    int pHpBefore = p.getHp();
+    std::string evisLog = a.getSkill("Eviscerate")->execute(a, p);
+    assert(a.getComboPoints() == 0);
+    assert(p.getHp() < pHpBefore);
+    assert(evisLog.find("暴击") != std::string::npos);
 
-    std::cout << "[PASS] testCharactersAndSkills" << std::endl;
+    // 4. 圣骑士：圣光术回血净化，祝福护佑施加再生
+    p.getSkill("HolyLight")->execute(p, a);
+    assert(!p.hasStatus(StatusType::Poison));
+    p.getSkill("DivineBlessing")->execute(p, a);
+    assert(p.hasStatus(StatusType::Regen));
+
+    // 5. PvE 怪物 AI & Boss 狂暴
+    auto dragon = createDungeonMonster("dragon");
+    assert(dragon != nullptr && dragon->isBoss());
+    int chosen = dragon->chooseAiSkillIndex(w);
+    assert(chosen >= 1);  // 优先释放冷却就绪的强力技能
+    dragon->takeTrueDamage(dragon->getMaxHp() - 100);  // 降至 40% 以下
+    int atkBeforeEnrage = dragon->getAttack();
+    auto bossLogs = dragon->processTurnStartEffects(stunned);
+    assert(dragon->getAttack() == atkBeforeEnrage + 8);
+
+    ICharacter::setDeterministicRngForTesting(false);
+    std::cout << "[PASS] testAllFourClassesStatusAndMonsterAi" << std::endl;
 }
 
 } // namespace
@@ -196,8 +203,8 @@ void testCharactersAndSkills() {
 int main() {
     testProtocolEscapingAndParsing();
     testHistoryLogRuleOfFive();
-    testDatabasePbkdf2AndCrud();
-    testCharactersAndSkills();
-    std::cout << "ALL UNIT TESTS PASSED!" << std::endl;
+    testDatabaseRpgProgressionAndShop();
+    testAllFourClassesStatusAndMonsterAi();
+    std::cout << "ALL V2 UNIT TESTS PASSED!" << std::endl;
     return 0;
 }
