@@ -8,7 +8,7 @@ on:
 
 jobs:
   cross-platform-build:
-    name: Build & Unit Tests (${{ [invalid URL] }})
+    name: Build & Unit Tests (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -32,15 +32,18 @@ jobs:
             cxx: clang++
     steps:
       - uses: actions/checkout@v4
+
       - name: Configure CMake
         shell: bash
         env:
-          CC: ${{ [invalid URL] }}
+          CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
       - name: Build server, client, unit_tests
         shell: bash
         run: cmake --build build --config Release --parallel
+
       - name: Run Unit Tests
         shell: bash
         run: ctest --test-dir build -C Release --output-on-failure
@@ -50,6 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Build & Test ASan+UBSan
         run: |
           cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug \
@@ -57,7 +61,8 @@ jobs:
             -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -Werror"
           cmake --build build-asan --parallel
           ctest --test-dir build-asan --output-on-failure
-          python3 tests/stress_and_[invalid URL] --server ./build-asan/bin/server --label asan
+          python3 tests/stress_and_fuzz.py --server ./build-asan/bin/server --label asan
+
       - name: Build & Test TSan
         run: |
           cmake -B build-tsan -DCMAKE_BUILD_TYPE=Debug \
@@ -72,27 +77,31 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: JS Syntax & DOM Binding Check
         run: |
           node --check web/app.js
           node -e "
             const fs = require('fs');
             const html = fs.readFileSync('web/index.html', 'utf8');
-            const js = [invalid URL]FileSync('web/app.js', 'utf8');
+            const js = fs.readFileSync('web/app.js', 'utf8');
             const htmlIds = new Set([...html.matchAll(/id=\"([^\"]+)\"/g)].map(m => m[1]));
             const refs = new Set([...js.matchAll(/getElementById\(\s*['\"]([^'\"]+)['\"]\s*\)/g)].map(m => m[1]));
             const missing = [...refs].filter(id => !htmlIds.has(id));
             if (missing.length) { console.error('Missing IDs:', missing); process.exit(1); }
           "
+
       - name: Build Server
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target server --parallel
+
       - name: Install Playwright Chromium
         run: |
           npm init -y
           npm install --no-save playwright
           npx playwright install chromium
+
       - name: Run Real Browser E2E
         run: |
           ./build/bin/server 18888 /tmp/e2e_ci.db 18080 &
@@ -112,22 +121,26 @@ jobs:
             await page.goto('http://127.0.0.1:18080/', { waitUntil: 'networkidle' });
             await page.waitForSelector('#ws-status-text');
 
+            // Register
             await page.locator('.auth-tab').nth(1).click();
             await page.fill('#reg-username', 'ci_hero');
             await page.fill('#reg-password', 'CiPass123!');
             await page.locator('#register-form button[type="submit"]').click();
             await page.waitForTimeout(400);
 
+            // Login
             await page.locator('.auth-tab').nth(0).click();
             await page.fill('#login-username', 'ci_hero');
             await page.fill('#login-password', 'CiPass123!');
             await page.locator('#login-form button[type="submit"]').click();
             await page.waitForSelector('#lobby-view:not(.hidden)');
 
+            // Chat
             await page.fill('#chat-input', 'Hello from Playwright CI!');
             await page.locator('#chat-form button[type="submit"]').click();
             await page.waitForFunction(() => document.querySelector('#chat-messages').innerText.includes('Hello from Playwright CI!'));
 
+            // Start PvE & Cast Skill
             await page.locator('#dungeon-grid button').first().click();
             await page.waitForSelector('#battle-view:not(.hidden)');
             await page.locator('#battle-view button:not(:disabled)').first().click();
@@ -141,3 +154,4 @@ jobs:
             console.log('Playwright E2E PASSED with 0 errors!');
           })();
           EOF
+
