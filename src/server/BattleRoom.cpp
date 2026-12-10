@@ -1,6 +1,7 @@
 #include "server/BattleRoom.h"
 #include "server/ClientHandler.h"
 #include "common/Protocol.h"
+#include "core/Characters.h"
 #include "core/Skills.h"
 #include <iostream>
 #include <sstream>
@@ -25,7 +26,7 @@ BattleRoom::BattleRoom(int roomId,
 BattleRoom::~BattleRoom() {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_isRunning) {
-        m_onBattleEnd = nullptr;  // 析构时不再触发管理器回调
+        m_onBattleEnd = nullptr;
         endBattleUnlocked();
     }
 }
@@ -44,10 +45,10 @@ void BattleRoom::start() {
     // 根据速度决定谁先手
     m_currentTurn = (m_char1->getSpeed() >= m_char2->getSpeed()) ? 0 : 1;
 
-    std::string startLog = "战斗开始：" + m_char1->getName() + " vs " + m_char2->getName();
+    std::string startLog = "战斗开始：" + m_char1->getName() + "(" + m_char1->getClassName() +
+                           ") vs " + m_char2->getName() + "(" + m_char2->getClassName() + ")";
     addLog(startLog);
 
-    // 发送真实对手职业信息
     std::string msg1 = Protocol::buildMessage(Protocol::S2C_BATTLE_START,
         {m_char2->getName(), m_char2->getClassName()});
     std::string msg2 = Protocol::buildMessage(Protocol::S2C_BATTLE_START,
@@ -81,35 +82,49 @@ bool BattleRoom::handleAction(const std::string& username,
 
         ICharacter* attacker = (m_currentTurn == 0) ? m_char1.get() : m_char2.get();
         ICharacter* defender = (m_currentTurn == 0) ? m_char2.get() : m_char1.get();
+        auto& attackerClient = (m_currentTurn == 0) ? m_player1 : m_player2;
 
-        ISkill* skill = nullptr;
         const auto& skills = attacker->getSkills();
-        if (skillIndex >= 0 && static_cast<size_t>(skillIndex) < skills.size()) {
-            skill = skills[static_cast<size_t>(skillIndex)].get();
-        }
-
-        if (!skill) {
-            skill = attacker->getSkill("NormalAttack");
-        }
-
-        if (!skill) {
-            broadcastToBoth(Protocol::buildBattleLog("错误：攻击失败，找不到技能！"));
+        if (skillIndex < 0 || static_cast<size_t>(skillIndex) >= skills.size()) {
+            if (attackerClient) {
+                attackerClient->sendMessage(Protocol::buildBattleLog("无效的技能编号，请重新选择！"));
+            }
             return false;
         }
 
-        int defenderHpBefore = defender->getHp();
-        std::string skillResult = skill->execute(*attacker, *defender);
-        int defenderHpAfter = defender->getHp();
-        int damage = defenderHpBefore - defenderHpAfter;
-
-        std::ostringstream logStream;
-        if (damage > 0) {
-            logStream << attacker->getName() << " 使用 " << skill->getName()
-                      << " 攻击 " << defender->getName() << "，造成 " << damage << " 点伤害！";
-        } else {
-            logStream << skillResult;
+        ISkill* skill = skills[static_cast<size_t>(skillIndex)].get();
+        if (!skill) {
+            return false;
         }
-        std::string actionLog = logStream.str();
+
+        // 检查技能冷却，冷却中不浪费回合
+        int cdRemain = attacker->getSkillCooldownRemaining(skill->getName());
+        if (cdRemain > 0) {
+            if (attackerClient) {
+                attackerClient->sendMessage(Protocol::buildBattleLog(
+                    "技能 [" + skill->getName() + "] 冷却中，剩余 " + std::to_string(cdRemain) + " 回合！"));
+            }
+            return false;
+        }
+
+        // 检查 MP/怒气 等施放条件，不足时不浪费回合
+        if (!skill->canExecute(*attacker)) {
+            if (attackerClient) {
+                attackerClient->sendMessage(Protocol::buildBattleLog(
+                    "资源不足（MP或怒气不够），无法施放 [" + skill->getName() + "]，请重新选择！"));
+            }
+            return false;
+        }
+
+        // 推进施法者上一回合的冷却与状态效果
+        attacker->tickTurnEffects();
+
+        // 执行技能并使用技能自身返回的精确战斗日志
+        std::string actionLog = skill->execute(*attacker, *defender);
+        if (skill->getCooldown() > 0) {
+            attacker->startSkillCooldown(skill->getName(), skill->getCooldown());
+        }
+
         addLog(actionLog);
         broadcastToBoth(Protocol::buildBattleLog(actionLog));
 
@@ -125,7 +140,6 @@ bool BattleRoom::handleAction(const std::string& username,
         }
     }
 
-    // 释放 m_mutex 后再通知 BattleRoomManager 移除房间，避免锁顺序反转
     if (finished && onEndCallback) {
         onEndCallback(m_roomId);
     }
@@ -268,7 +282,6 @@ bool BattleRoom::endBattleUnlocked() {
     addLog(endLog);
     broadcastToBoth(Protocol::buildBattleLog(endLog));
 
-    // 重置仍在战斗中的玩家状态，避免覆写已离线玩家的 Unauthenticated 状态
     if (m_player1) {
         m_player1->tryTransitionState(ClientState::InBattle, ClientState::Lobby);
         m_player1->setBattleRoomId(-1);
@@ -293,11 +306,19 @@ void BattleRoom::notifyTurn() {
 }
 
 void BattleRoom::sendBattleStatus() {
-    std::ostringstream status;
-    status << m_char1->getName() << " HP:" << m_char1->getHp()
-           << " | " << m_char2->getName() << " HP:" << m_char2->getHp();
+    auto formatChar = [](const ICharacter* c) {
+        std::ostringstream oss;
+        oss << c->getName() << " HP:" << c->getHp() << "/" << c->getMaxHp()
+            << " MP:" << c->getMp() << "/" << c->getMaxMp();
+        if (const auto* w = dynamic_cast<const Warrior*>(c)) {
+            oss << " 怒气:" << w->getRage();
+        } else if (const auto* m = dynamic_cast<const Mage*>(c)) {
+            oss << " 护盾:" << m->getShield();
+        }
+        return oss.str();
+    };
 
-    std::string statusMsg = status.str();
+    std::string statusMsg = formatChar(m_char1.get()) + "  vs  " + formatChar(m_char2.get());
     addLog(statusMsg);
     broadcastToBoth(Protocol::buildBattleLog(statusMsg));
 }

@@ -50,7 +50,6 @@ void ClientHandler::start() {
     if (!m_isRunning.compare_exchange_strong(expected, true)) {
         return;
     }
-    // 捕获 shared_from_this()，保证线程运行期间对象不会被提前析构
     auto self = shared_from_this();
     m_thread = std::thread([self]() {
         self->run();
@@ -61,7 +60,6 @@ void ClientHandler::stop() {
     m_isRunning.store(false);
     closeSocket();
 
-    // 无论 m_isRunning 先前是否为 false，都必须正确收尾 joinable 线程，防止 std::terminate()
     if (m_thread.joinable()) {
         if (m_thread.get_id() != std::this_thread::get_id()) {
             m_thread.join();
@@ -132,7 +130,6 @@ void ClientHandler::run() {
 
         accumulated.append(buffer, static_cast<size_t>(bytesRead));
 
-        // 防止恶意发送超长无换行符数据导致 OOM
         if (accumulated.size() > MAX_BUFFER_SIZE) {
             sendMessage(Protocol::buildResponse(false, "消息过长，连接已断开"));
             break;
@@ -220,10 +217,18 @@ void ClientHandler::handleRegister(const std::vector<std::string>& params) {
 
     const std::string& username = params[0];
     const std::string& password = params[1];
+    std::string className = "Warrior";
+    if (params.size() >= 3 && (params[2] == "Warrior" || params[2] == "Mage")) {
+        className = params[2];
+    }
 
     if (m_server->getDatabase()->registerUser(username, password)) {
-        sendMessage(Protocol::buildResponse(true, "注册成功"));
-        std::cout << "新用户已注册：" << username << std::endl;
+        int userId = m_server->getDatabase()->getUserId(username);
+        if (userId >= 0) {
+            m_server->getDatabase()->createCharacter(userId, className);
+        }
+        sendMessage(Protocol::buildResponse(true, "注册成功（职业：" + className + "）"));
+        std::cout << "新用户已注册：" << username << "，职业：" << className << std::endl;
     } else {
         sendMessage(Protocol::buildResponse(false, "用户名已存在"));
     }
@@ -271,7 +276,6 @@ void ClientHandler::handleLogin(const std::vector<std::string>& params) {
         }
     }
 
-    // 再次检查重复登录，收窄并发窗口
     if (m_server->isUserOnline(username)) {
         sendMessage(Protocol::buildResponse(false, "该账号已在其他地方登录"));
         return;
@@ -335,7 +339,6 @@ void ClientHandler::handleInviteResponse(const std::vector<std::string>& params)
     {
         std::lock_guard<std::mutex> lock(m_stateMutex);
         if (m_pendingInviter.empty() || m_pendingInviter != inviter) {
-            // 释放锁后再发消息
             goto no_pending_invite;
         }
         m_pendingInviter.clear();

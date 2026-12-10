@@ -55,7 +55,6 @@ void GameClient::disconnect() {
     bool wasRunning = m_isRunning.exchange(false);
     m_isConnected.store(false);
 
-    // 先 shutdown 唤醒阻塞中的 recv，再关闭 socket
     m_socket.shutdown();
     m_socket.close();
 
@@ -151,6 +150,10 @@ void GameClient::handleServerMessage(const std::string& message) {
     if (command == Protocol::S2C_RESPONSE) {
         if (params.size() >= 2) {
             std::cout << "\n[服务器] " << params[1] << std::endl;
+            // 若在战斗中因冷却或资源不足被拒绝，允许玩家重新输入行动
+            if (m_inBattle.load() && params[0] == "ERROR") {
+                m_waitingForTurn.store(true);
+            }
             showPromptLocked();
         }
     } else if (command == Protocol::S2C_LOGIN_OK) {
@@ -198,7 +201,7 @@ void GameClient::handleServerMessage(const std::string& message) {
         if (!params.empty()) {
             if (params[0] == "YOUR_TURN") {
                 std::cout << "\n>>> 你的回合 <<<" << std::endl;
-                std::cout << "输入 'attack' 使用普通攻击" << std::endl;
+                std::cout << "输入技能编号 (0=普通攻击, 1/2/3=职业技能) 或 'attack'" << std::endl;
                 m_waitingForTurn.store(true);
                 showPromptLocked();
             } else {
@@ -290,7 +293,10 @@ void GameClient::showBattleMenu() {
     {
         std::lock_guard<std::mutex> lock(m_ioMutex);
         printTitle("战斗中");
-        std::cout << "输入 'attack' 或 '攻击' 使用普通攻击" << std::endl;
+        std::cout << "0 / attack : 普通攻击" << std::endl;
+        std::cout << "1          : 职业技能1（战士:重击 / 法师:火球术）" << std::endl;
+        std::cout << "2          : 职业技能2（战士:防御姿态 / 法师:冰霜新星）" << std::endl;
+        std::cout << "3          : 职业技能3（法师:奥术护盾）" << std::endl;
         printSeparator();
         showPromptLocked();
     }
@@ -309,7 +315,7 @@ void GameClient::showBattleMenu() {
 }
 
 void GameClient::handleRegister() {
-    std::string username, password;
+    std::string username, password, classChoice;
     {
         std::lock_guard<std::mutex> lock(m_ioMutex);
         std::cout << "用户名：" << std::flush;
@@ -320,8 +326,14 @@ void GameClient::handleRegister() {
         std::cout << "密码：" << std::flush;
     }
     if (!std::getline(std::cin, password)) return;
+    {
+        std::lock_guard<std::mutex> lock(m_ioMutex);
+        std::cout << "选择职业 (1=战士 Warrior, 2=法师 Mage，默认1)：" << std::flush;
+    }
+    std::getline(std::cin, classChoice);
 
-    std::string msg = Protocol::buildMessage(Protocol::C2S_REGISTER, {username, password});
+    std::string className = (classChoice == "2" || classChoice == "Mage") ? "Mage" : "Warrior";
+    std::string msg = Protocol::buildMessage(Protocol::C2S_REGISTER, {username, password, className});
     sendMessage(msg);
 }
 
@@ -403,14 +415,20 @@ void GameClient::handleBattleInput(const std::string& input) {
         return;
     }
 
-    if (input == "attack" || input == "攻击") {
-        std::string msg = Protocol::buildMessage(Protocol::C2S_BATTLE_ACTION, {"0", "opponent"});
-        if (sendMessage(msg)) {
-            m_waitingForTurn.store(false);
-        }
+    std::string skillIndex;
+    if (input == "attack" || input == "攻击" || input == "0") {
+        skillIndex = "0";
+    } else if (input == "1" || input == "2" || input == "3") {
+        skillIndex = input;
     } else {
         std::lock_guard<std::mutex> lock(m_ioMutex);
-        std::cout << "无效命令。请输入 'attack' 或 '攻击'" << std::endl;
+        std::cout << "无效命令。请输入 0-3 或 'attack'" << std::endl;
+        return;
+    }
+
+    std::string msg = Protocol::buildMessage(Protocol::C2S_BATTLE_ACTION, {skillIndex, "opponent"});
+    if (sendMessage(msg)) {
+        m_waitingForTurn.store(false);
     }
 }
 
