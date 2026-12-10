@@ -66,8 +66,6 @@ jobs:
 
       - uses: actions/checkout@v4
 
-
-
       - name: Configure CMake
 
         shell: bash
@@ -80,15 +78,11 @@ jobs:
 
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
 
-
-
       - name: Build server, client, unit_tests
 
         shell: bash
 
         run: cmake --build build --config Release --parallel
-
-
 
       - name: Run Unit Tests
 
@@ -108,17 +102,11 @@ jobs:
 
       - uses: actions/checkout@v4
 
-
-
       - name: Build & Test ASan+UBSan
 
         run: |
 
-          cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug \
-
-            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
-
-            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -Werror"
+          cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -Werror"
 
           cmake --build build-asan --parallel
 
@@ -126,17 +114,11 @@ jobs:
 
           python3 tests/stress_and_fuzz.py --server ./build-asan/bin/server --label asan
 
-
-
       - name: Build & Test TSan
 
         run: |
 
-          cmake -B build-tsan -DCMAKE_BUILD_TYPE=Debug \
-
-            -DCMAKE_C_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" \
-
-            -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer -Werror"
+          cmake -B build-tsan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer -Werror"
 
           cmake --build build-tsan --parallel
 
@@ -156,33 +138,13 @@ jobs:
 
       - uses: actions/checkout@v4
 
-
-
       - name: JS Syntax & DOM Binding Check
 
         run: |
 
           node --check web/app.js
 
-          node -e "
-
-            const fs = require('fs');
-
-            const html = fs.readFileSync('web/index.html', 'utf8');
-
-            const js = fs.readFileSync('web/app.js', 'utf8');
-
-            const htmlIds = new Set([...html.matchAll(/id=\"([^\"]+)\"/g)].map(m => m[1]));
-
-            const refs = new Set([...js.matchAll(/getElementById\(\s*['\"]([^'\"]+)['\"]\s*\)/g)].map(m => m[1]));
-
-            const missing = [...refs].filter(id => !htmlIds.has(id));
-
-            if (missing.length) { console.error('Missing IDs:', missing); process.exit(1); }
-
-          "
-
-
+          node -e "const fs=require('fs');const html=fs.readFileSync('web/index.html','utf8');const js=fs.readFileSync('web/app.js','utf8');const ids=new Set([...html.matchAll(/id=\"([^\"]+)\"/g)].map(m=>m[1]));const refs=new Set([...js.matchAll(/getElementById\(\s*['"](https://www.google.com/search?q=%5B%5E%27%22%5D%2B)['\"]\s*\)/g)].map(m=>m[1]));const miss=[...refs].filter(id=>!ids.has(id));if(miss.length){console.error('Missing IDs:',miss);process.exit(1);}"
 
       - name: Build Server
 
@@ -191,8 +153,6 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release
 
           cmake --build build --target server --parallel
-
-
 
       - name: Install Playwright Chromium
 
@@ -203,8 +163,6 @@ jobs:
           npm install --no-save playwright
 
           npx playwright install chromium
-
-
 
       - name: Run Real Browser E2E
 
@@ -244,7 +202,7 @@ jobs:
 
 
 
-            // Register (automatically logs in and transitions to #lobby-view.active)
+            // Register (auto-logs in and opens #lobby-view.active)
 
             await page.locator('.auth-tab').nth(1).click();
 
@@ -268,13 +226,13 @@ jobs:
 
 
 
-            // Start PvE & Cast Skill
+            // Start PvE & Cast Skill (#skill-buttons button[data-skill-idx])
 
             await page.locator('#dungeon-grid button').first().click();
 
             await page.waitForSelector('#battle-view.active');
 
-            await page.locator('#battle-view .skill-btn:not(:disabled)').first().click();
+            await page.locator('#skill-buttons button[data-skill-idx]:not(:disabled)').first().click();
 
             await page.waitForTimeout(400);
 
