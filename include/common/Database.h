@@ -1,11 +1,10 @@
 #pragma once
-#include <string>
-#include <vector>
-#include <mutex>
 #include <atomic>
 #include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
 
-// 前向声明 SQLite 结构
 struct sqlite3;
 
 /**
@@ -19,7 +18,7 @@ struct UserData {
 };
 
 /**
- * @brief 角色数据结构
+ * @brief 角色数据结构 (OnlineRpg v2.0 含经验、金币、战绩、药水与装备)
  */
 struct CharacterData {
     int characterId = -1;
@@ -30,26 +29,42 @@ struct CharacterData {
     int mp = 50;
     int attack = 10;
     int speed = 5;
+    int exp = 0;
+    int gold = 60;
+    int wins = 0;
+    int losses = 0;
+    int hpPotions = 2;
+    int mpPotions = 1;
+    std::string weaponId;
+    std::string armorId;
 };
 
 /**
- * @brief 数据库管理类
- *
- * 技术点: 数据库 (Database) - SQLite3
- * 线程安全: 使用 std::mutex 保护所有数据库操作
+ * @brief 排行榜条目
+ */
+struct LeaderboardEntry {
+    std::string username;
+    std::string className;
+    int level = 1;
+    int wins = 0;
+    int losses = 0;
+    int gold = 0;
+};
+
+/**
+ * @brief 数据库管理类 (SQLite3 + PBKDF2-SHA256 + 互斥锁线程安全)
  */
 class Database {
 private:
     sqlite3* m_db;
     std::string m_dbPath;
-    mutable std::mutex m_mutex;  // 保证线程安全 (STL)
+    mutable std::mutex m_mutex;
     std::atomic<bool> m_isOpen;
 
 public:
     explicit Database(const std::string& dbPath);
     ~Database();
 
-    // 禁止拷贝
     Database(const Database&) = delete;
     Database& operator=(const Database&) = delete;
 
@@ -71,12 +86,20 @@ public:
     bool updateCharacter(const CharacterData& charData);
     bool hasCharacter(int userId);
 
+    // ===== RPG 成长、商店与排行榜 =====
+    bool awardBattleResult(int userId, bool won, int expGain, int goldGain, std::string& outSummary);
+    bool consumePotion(int userId, const std::string& potionId);
+    bool buyItem(int userId, const std::string& itemId, std::string& outMessage);
+    std::vector<LeaderboardEntry> getLeaderboard(int limit = 10);
+
     // ===== 工具函数 =====
     bool executeSql(const std::string& sql);
     int getLastInsertId();
     std::string getLastError();
 
 private:
+    bool getCharacterDataUnlocked(int userId, CharacterData& charData);
+    bool updateCharacterUnlocked(const CharacterData& charData);
     std::string hashPassword(const std::string& password);
     bool verifyPassword(const std::string& password, const std::string& storedHash);
 };

@@ -1,4 +1,7 @@
 #include "Database.h"
+#include "Characters.h"
+#include "ItemCatalog.h"
+#include <algorithm>
 #include <sqlite3.h>
 #include <array>
 #include <cstdint>
@@ -279,6 +282,14 @@ bool Database::initializeTables() {
             MP INTEGER NOT NULL DEFAULT 50,
             Attack INTEGER NOT NULL DEFAULT 10,
             Speed INTEGER NOT NULL DEFAULT 5,
+            Exp INTEGER NOT NULL DEFAULT 0,
+            Gold INTEGER NOT NULL DEFAULT 60,
+            Wins INTEGER NOT NULL DEFAULT 0,
+            Losses INTEGER NOT NULL DEFAULT 0,
+            HpPotions INTEGER NOT NULL DEFAULT 2,
+            MpPotions INTEGER NOT NULL DEFAULT 1,
+            WeaponId TEXT NOT NULL DEFAULT '',
+            ArmorId TEXT NOT NULL DEFAULT '',
             FOREIGN KEY(UserID) REFERENCES Users(UserID)
         );
     )";
@@ -295,6 +306,24 @@ bool Database::initializeTables() {
         std::cerr << "Failed to create Characters table: " << (errMsg ? errMsg : "") << std::endl;
         sqlite3_free(errMsg);
         return false;
+    }
+
+    // 兼容旧版数据库表：平滑迁移新增列（列已存在时忽略错误）
+    const char* migrations[] = {
+        "ALTER TABLE Characters ADD COLUMN Exp INTEGER NOT NULL DEFAULT 0;",
+        "ALTER TABLE Characters ADD COLUMN Gold INTEGER NOT NULL DEFAULT 60;",
+        "ALTER TABLE Characters ADD COLUMN Wins INTEGER NOT NULL DEFAULT 0;",
+        "ALTER TABLE Characters ADD COLUMN Losses INTEGER NOT NULL DEFAULT 0;",
+        "ALTER TABLE Characters ADD COLUMN HpPotions INTEGER NOT NULL DEFAULT 2;",
+        "ALTER TABLE Characters ADD COLUMN MpPotions INTEGER NOT NULL DEFAULT 1;",
+        "ALTER TABLE Characters ADD COLUMN WeaponId TEXT NOT NULL DEFAULT '';",
+        "ALTER TABLE Characters ADD COLUMN ArmorId TEXT NOT NULL DEFAULT '';"
+    };
+    for (const char* migSql : migrations) {
+        char* migErr = nullptr;
+        if (sqlite3_exec(m_db, migSql, nullptr, nullptr, &migErr) != SQLITE_OK) {
+            sqlite3_free(migErr);
+        }
     }
 
     return true;
@@ -468,14 +497,13 @@ bool Database::createCharacter(int userId, const std::string& className) {
 
     if (!m_isOpen.load() || !m_db) return false;
 
-    int hp = 100, mp = 50, attack = 10, speed = 5;
-    if (className == "Warrior") {
-        hp = 150; mp = 50; attack = 15; speed = 8;
-    } else if (className == "Mage") {
-        hp = 100; mp = 100; attack = 20; speed = 10;
-    }
+    std::string safeClass = isValidPlayerClass(className) ? className : "Warrior";
+    auto tempChar = createCharacterByClass(safeClass, "init", 1);
 
-    const char* sql = "INSERT INTO Characters (UserID, ClassName, HP, MP, Attack, Speed) VALUES (?, ?, ?, ?, ?, ?);";
+    const char* sql =
+        "INSERT INTO Characters "
+        "(UserID, ClassName, Level, HP, MP, Attack, Speed, Exp, Gold, Wins, Losses, HpPotions, MpPotions, WeaponId, ArmorId) "
+        "VALUES (?, ?, 1, ?, ?, ?, ?, 0, 60, 0, 0, 2, 1, '', '');";
     sqlite3_stmt* stmt = nullptr;
 
     if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -483,11 +511,11 @@ bool Database::createCharacter(int userId, const std::string& className) {
     }
 
     sqlite3_bind_int(stmt, 1, userId);
-    sqlite3_bind_text(stmt, 2, className.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(stmt, 3, hp);
-    sqlite3_bind_int(stmt, 4, mp);
-    sqlite3_bind_int(stmt, 5, attack);
-    sqlite3_bind_int(stmt, 6, speed);
+    sqlite3_bind_text(stmt, 2, safeClass.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt, 3, tempChar->getMaxHp());
+    sqlite3_bind_int(stmt, 4, tempChar->getMaxMp());
+    sqlite3_bind_int(stmt, 5, tempChar->getAttack());
+    sqlite3_bind_int(stmt, 6, tempChar->getSpeed());
 
     int result = sqlite3_step(stmt);
     sqlite3_finalize(stmt);
@@ -495,12 +523,13 @@ bool Database::createCharacter(int userId, const std::string& className) {
     return result == SQLITE_DONE;
 }
 
-bool Database::getCharacterData(int userId, CharacterData& charData) {
-    std::lock_guard<std::mutex> lock(m_mutex);
-
+bool Database::getCharacterDataUnlocked(int userId, CharacterData& charData) {
     if (!m_isOpen.load() || !m_db) return false;
 
-    const char* sql = "SELECT CharacterID, UserID, ClassName, Level, HP, MP, Attack, Speed FROM Characters WHERE UserID = ?;";
+    const char* sql =
+        "SELECT CharacterID, UserID, ClassName, Level, HP, MP, Attack, Speed, "
+        "Exp, Gold, Wins, Losses, HpPotions, MpPotions, WeaponId, ArmorId "
+        "FROM Characters WHERE UserID = ?;";
     sqlite3_stmt* stmt = nullptr;
 
     if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -519,11 +548,24 @@ bool Database::getCharacterData(int userId, CharacterData& charData) {
         charData.mp = sqlite3_column_int(stmt, 5);
         charData.attack = sqlite3_column_int(stmt, 6);
         charData.speed = sqlite3_column_int(stmt, 7);
+        charData.exp = sqlite3_column_int(stmt, 8);
+        charData.gold = sqlite3_column_int(stmt, 9);
+        charData.wins = sqlite3_column_int(stmt, 10);
+        charData.losses = sqlite3_column_int(stmt, 11);
+        charData.hpPotions = sqlite3_column_int(stmt, 12);
+        charData.mpPotions = sqlite3_column_int(stmt, 13);
+        charData.weaponId = safeColumnText(stmt, 14);
+        charData.armorId = safeColumnText(stmt, 15);
         found = true;
     }
 
     sqlite3_finalize(stmt);
     return found;
+}
+
+bool Database::getCharacterData(int userId, CharacterData& charData) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return getCharacterDataUnlocked(userId, charData);
 }
 
 bool Database::hasCharacter(int userId) {
@@ -582,12 +624,13 @@ bool Database::getUserData(const std::string& username, UserData& userData) {
     return found;
 }
 
-bool Database::updateCharacter(const CharacterData& charData) {
-    std::lock_guard<std::mutex> lock(m_mutex);
-
+bool Database::updateCharacterUnlocked(const CharacterData& charData) {
     if (!m_isOpen.load() || !m_db) return false;
 
-    const char* sql = "UPDATE Characters SET ClassName = ?, Level = ?, HP = ?, MP = ?, Attack = ?, Speed = ? WHERE CharacterID = ?;";
+    const char* sql =
+        "UPDATE Characters SET ClassName = ?, Level = ?, HP = ?, MP = ?, Attack = ?, Speed = ?, "
+        "Exp = ?, Gold = ?, Wins = ?, Losses = ?, HpPotions = ?, MpPotions = ?, WeaponId = ?, ArmorId = ? "
+        "WHERE CharacterID = ?;";
     sqlite3_stmt* stmt = nullptr;
 
     if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -600,12 +643,176 @@ bool Database::updateCharacter(const CharacterData& charData) {
     sqlite3_bind_int(stmt, 4, charData.mp);
     sqlite3_bind_int(stmt, 5, charData.attack);
     sqlite3_bind_int(stmt, 6, charData.speed);
-    sqlite3_bind_int(stmt, 7, charData.characterId);
+    sqlite3_bind_int(stmt, 7, charData.exp);
+    sqlite3_bind_int(stmt, 8, charData.gold);
+    sqlite3_bind_int(stmt, 9, charData.wins);
+    sqlite3_bind_int(stmt, 10, charData.losses);
+    sqlite3_bind_int(stmt, 11, charData.hpPotions);
+    sqlite3_bind_int(stmt, 12, charData.mpPotions);
+    sqlite3_bind_text(stmt, 13, charData.weaponId.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 14, charData.armorId.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt, 15, charData.characterId);
 
     int result = sqlite3_step(stmt);
     sqlite3_finalize(stmt);
 
     return result == SQLITE_DONE;
+}
+
+bool Database::updateCharacter(const CharacterData& charData) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return updateCharacterUnlocked(charData);
+}
+
+bool Database::awardBattleResult(int userId, bool won, int expGain, int goldGain, std::string& outSummary) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+
+    CharacterData cd;
+    if (!getCharacterDataUnlocked(userId, cd)) {
+        return false;
+    }
+
+    if (won) {
+        cd.wins += 1;
+    } else {
+        cd.losses += 1;
+    }
+
+    cd.exp += std::max(0, expGain);
+    cd.gold += std::max(0, goldGain);
+
+    int levelsGained = 0;
+    while (cd.exp >= ItemCatalog::expRequiredForLevel(cd.level)) {
+        cd.exp -= ItemCatalog::expRequiredForLevel(cd.level);
+        cd.level += 1;
+        levelsGained += 1;
+    }
+
+    if (levelsGained > 0) {
+        auto upgraded = createCharacterByClass(cd.className, "tmp", cd.level);
+        cd.hp = upgraded->getMaxHp();
+        cd.mp = upgraded->getMaxMp();
+        cd.attack = upgraded->getAttack();
+        cd.speed = upgraded->getSpeed();
+    }
+
+    if (!updateCharacterUnlocked(cd)) {
+        return false;
+    }
+
+    std::ostringstream oss;
+    oss << "结算奖励：+" << expGain << " EXP，+" << goldGain << " 金币（当前金币：" << cd.gold << "）";
+    if (levelsGained > 0) {
+        oss << "  ★ 恭喜升级！当前等级 Lv." << cd.level << "！";
+    }
+    outSummary = oss.str();
+    return true;
+}
+
+bool Database::consumePotion(int userId, const std::string& potionId) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+
+    CharacterData cd;
+    if (!getCharacterDataUnlocked(userId, cd)) {
+        return false;
+    }
+
+    if (potionId == "hp_potion") {
+        if (cd.hpPotions <= 0) return false;
+        cd.hpPotions -= 1;
+    } else if (potionId == "mp_potion") {
+        if (cd.mpPotions <= 0) return false;
+        cd.mpPotions -= 1;
+    } else {
+        return false;
+    }
+
+    return updateCharacterUnlocked(cd);
+}
+
+bool Database::buyItem(int userId, const std::string& itemId, std::string& outMessage) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+
+    const ItemDef* item = ItemCatalog::findItem(itemId);
+    if (!item) {
+        outMessage = "商品不存在：" + itemId;
+        return false;
+    }
+
+    CharacterData cd;
+    if (!getCharacterDataUnlocked(userId, cd)) {
+        outMessage = "未找到角色数据";
+        return false;
+    }
+
+    if (cd.gold < item->price) {
+        outMessage = "金币不足！需要 " + std::to_string(item->price) + " 金币，当前仅有 " + std::to_string(cd.gold) + " 金币。";
+        return false;
+    }
+
+    if (item->type == ItemType::Weapon && cd.weaponId == item->id) {
+        outMessage = "你已经装备了 [" + item->name + "]，无需重复购买。";
+        return false;
+    }
+    if (item->type == ItemType::Armor && cd.armorId == item->id) {
+        outMessage = "你已经装备了 [" + item->name + "]，无需重复购买。";
+        return false;
+    }
+
+    cd.gold -= item->price;
+    if (item->id == "hp_potion") {
+        cd.hpPotions += 1;
+        outMessage = "购买成功！获得 [生命药水] x1（当前持有：" + std::to_string(cd.hpPotions) + "，剩余金币：" + std::to_string(cd.gold) + "）";
+    } else if (item->id == "mp_potion") {
+        cd.mpPotions += 1;
+        outMessage = "购买成功！获得 [魔法药水] x1（当前持有：" + std::to_string(cd.mpPotions) + "，剩余金币：" + std::to_string(cd.gold) + "）";
+    } else if (item->type == ItemType::Weapon) {
+        cd.weaponId = item->id;
+        outMessage = "购买并自动装备武器 [" + item->name + "]！（剩余金币：" + std::to_string(cd.gold) + "）";
+    } else if (item->type == ItemType::Armor) {
+        cd.armorId = item->id;
+        outMessage = "购买并自动装备防具 [" + item->name + "]！（剩余金币：" + std::to_string(cd.gold) + "）";
+    }
+
+    if (!updateCharacterUnlocked(cd)) {
+        outMessage = "保存购买结果失败";
+        return false;
+    }
+    return true;
+}
+
+std::vector<LeaderboardEntry> Database::getLeaderboard(int limit) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    std::vector<LeaderboardEntry> entries;
+
+    if (!m_isOpen.load() || !m_db) return entries;
+    int safeLimit = (limit > 0 && limit <= 50) ? limit : 10;
+
+    const char* sql =
+        "SELECT u.Username, c.ClassName, c.Level, c.Wins, c.Losses, c.Gold "
+        "FROM Characters c JOIN Users u ON c.UserID = u.UserID "
+        "ORDER BY c.Level DESC, c.Wins DESC, c.Gold DESC LIMIT ?;";
+    sqlite3_stmt* stmt = nullptr;
+
+    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        return entries;
+    }
+
+    sqlite3_bind_int(stmt, 1, safeLimit);
+
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        LeaderboardEntry e;
+        e.username = safeColumnText(stmt, 0);
+        e.className = safeColumnText(stmt, 1);
+        e.level = sqlite3_column_int(stmt, 2);
+        e.wins = sqlite3_column_int(stmt, 3);
+        e.losses = sqlite3_column_int(stmt, 4);
+        e.gold = sqlite3_column_int(stmt, 5);
+        entries.push_back(std::move(e));
+    }
+
+    sqlite3_finalize(stmt);
+    return entries;
 }
 
 int Database::getLastInsertId() {
