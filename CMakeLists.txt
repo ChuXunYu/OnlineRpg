@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.15)
-project(OnlineRpg VERSION 1.0.0 LANGUAGES C CXX)
+project(OnlineRpg VERSION 2.0.0 LANGUAGES C CXX)
 
 # 设置C++标准
 set(CMAKE_CXX_STANDARD 17)
@@ -22,18 +22,15 @@ include_directories(
 
 # 平台特定设置
 if(WIN32)
-    # Windows 平台
-    add_definitions(-D_WIN32_WINNT=0x0601)  # Windows 7+
+    add_definitions(-D_WIN32_WINNT=0x0601)
     set(PLATFORM_LIBS ws2_32)
     message(STATUS "Building for Windows")
 else()
-    # Linux/Unix 平台
-    set(PLATFORM_LIBS pthread)
+    set(PLATFORM_LIBS pthread dl)
     message(STATUS "Building for Unix/Linux")
 endif()
 
 # SQLite3 设置
-# 如果系统没有安装SQLite3，可以使用amalgamation版本
 find_package(SQLite3)
 if(SQLite3_FOUND)
     message(STATUS "Found SQLite3: ${SQLite3_INCLUDE_DIRS}")
@@ -42,25 +39,26 @@ if(SQLite3_FOUND)
     set(SQLITE_SRC "")
 else()
     message(STATUS "SQLite3 not found, using amalgamation")
-    # 使用amalgamation版本
     include_directories(${PROJECT_SOURCE_DIR}/lib)
     set(SQLITE_LIBS "")
-    # 将sqlite3.c添加到源文件列表
     set(SQLITE_SRC ${PROJECT_SOURCE_DIR}/lib/sqlite3.c)
     message(STATUS "Using SQLite amalgamation: ${SQLITE_SRC}")
 endif()
 
-# 核心库 (Core: 多态、模板+链表)
-# 注意: HistoryLog.h 是纯模板类，不需要.cpp文件
+# 核心库 (Core: 多态、四大职业、PvE 怪物 AI、道具/副本目录、模板链表)
 set(CORE_SOURCES
     src/core/ICharacter.cpp
     src/core/ISkill.cpp
+    src/core/ItemCatalog.cpp
     src/core/Warrior.cpp
     src/core/Mage.cpp
+    src/core/Assassin.cpp
+    src/core/Paladin.cpp
+    src/core/Monster.cpp
     src/core/Skills.cpp
 )
 
-# 通用库 (Common: 网络封装、协议)
+# 通用库 (Common: 网络封装、协议、数据库)
 set(COMMON_SOURCES
     src/common/SocketWrapper.cpp
     src/common/Protocol.cpp
@@ -84,45 +82,38 @@ set(CLIENT_SOURCES
     src/client/ClientMain.cpp
 )
 
-# 构建核心库
 add_library(core STATIC ${CORE_SOURCES})
 
-# 构建通用库
 add_library(common STATIC ${COMMON_SOURCES})
-target_link_libraries(common ${SQLITE_LIBS} ${PLATFORM_LIBS})
+target_link_libraries(common core ${SQLITE_LIBS} ${PLATFORM_LIBS})
 
-# 构建服务器可执行文件
 add_executable(server ${SERVER_SOURCES})
 target_link_libraries(server core common ${SQLITE_LIBS} ${PLATFORM_LIBS})
 
-# 构建客户端可执行文件
 add_executable(client ${CLIENT_SOURCES})
-target_link_libraries(client core common ${PLATFORM_LIBS})
+target_link_libraries(client core common ${SQLITE_LIBS} ${PLATFORM_LIBS})
+
+# 单元测试
+enable_testing()
+add_executable(unit_tests tests/UnitTests.cpp)
+target_link_libraries(unit_tests core common ${SQLITE_LIBS} ${PLATFORM_LIBS})
+add_test(NAME OnlineRpgUnitTests COMMAND unit_tests)
 
 # 编译选项
 if(MSVC)
-    # Visual Studio 编译器选项
     target_compile_options(core PRIVATE /W4)
     target_compile_options(common PRIVATE /W4)
     target_compile_options(server PRIVATE /W4)
     target_compile_options(client PRIVATE /W4)
+    target_compile_options(unit_tests PRIVATE /W4)
 else()
-    # GCC/Clang 编译器选项
     target_compile_options(core PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(common PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(server PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(client PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(unit_tests PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-# 安装规则
 install(TARGETS server client
     RUNTIME DESTINATION bin
 )
-
-# 打印构建信息
-message(STATUS "========================================")
-message(STATUS "Project: ${PROJECT_NAME}")
-message(STATUS "Version: ${PROJECT_VERSION}")
-message(STATUS "C++ Standard: ${CMAKE_CXX_STANDARD}")
-message(STATUS "Build Type: ${CMAKE_BUILD_TYPE}")
-message(STATUS "========================================")

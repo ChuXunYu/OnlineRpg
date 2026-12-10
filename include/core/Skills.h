@@ -1,72 +1,128 @@
 #pragma once
 #include "ICharacter.h"
-#include <random>
 
-/**
- * @brief 普通攻击技能
- */
+// ===== 通用技能 =====
 class NormalAttack : public ISkill {
 public:
     NormalAttack();
-    virtual std::string execute(ICharacter& caster, ICharacter& target) override;
+    std::string execute(ICharacter& caster, ICharacter& target) override;
 };
 
-/**
- * @brief 战士技能: 重击
- * 造成高额伤害，消耗怒气
- */
+// ===== 战士技能 =====
 class HeavyStrike : public ISkill {
 public:
+    static constexpr int RAGE_COST = 20;
     HeavyStrike();
-    virtual std::string execute(ICharacter& caster, ICharacter& target) override;
+    bool canExecute(const ICharacter& caster) const override;
+    std::string getCostText() const override { return "20 怒气"; }
+    std::string execute(ICharacter& caster, ICharacter& target) override;
 };
 
-/**
- * @brief 战士技能: 防御姿态
- * 大幅提升防御，回复少量生命
- */
 class DefensiveStance : public ISkill {
 public:
     DefensiveStance();
-    virtual std::string execute(ICharacter& caster, ICharacter& target) override;
+    std::string execute(ICharacter& caster, ICharacter& target) override;
 };
 
-/**
- * @brief 法师技能: 火球术
- * 造成魔法伤害
- */
+class WhirlwindCleave : public ISkill {
+public:
+    static constexpr int RAGE_COST = 35;
+    WhirlwindCleave();
+    bool canExecute(const ICharacter& caster) const override;
+    std::string getCostText() const override { return "35 怒气"; }
+    std::string execute(ICharacter& caster, ICharacter& target) override;
+};
+
+// ===== 法师技能 =====
 class Fireball : public ISkill {
 public:
     Fireball();
-    virtual std::string execute(ICharacter& caster, ICharacter& target) override;
+    std::string execute(ICharacter& caster, ICharacter& target) override;
 };
 
-/**
- * @brief 法师技能: 冰霜新星
- * 造成伤害并降低目标速度
- */
 class FrostNova : public ISkill {
 public:
     FrostNova();
-    virtual std::string execute(ICharacter& caster, ICharacter& target) override;
+    std::string execute(ICharacter& caster, ICharacter& target) override;
 };
 
-/**
- * @brief 法师技能: 奥术护盾
- * 为自己添加法力护盾
- */
 class ArcaneShield : public ISkill {
 public:
     ArcaneShield();
-    virtual std::string execute(ICharacter& caster, ICharacter& target) override;
+    bool canExecute(const ICharacter& caster) const override;
+    std::string execute(ICharacter& caster, ICharacter& target) override;
 };
 
-/**
- * @brief 治疗术
- * 恢复生命值
- */
+// ===== 刺客技能 =====
+class PoisonBlade : public ISkill {
+public:
+    static constexpr int ENERGY_COST = 20;
+    PoisonBlade();
+    bool canExecute(const ICharacter& caster) const override;
+    std::string getCostText() const override { return "20 能量"; }
+    std::string execute(ICharacter& caster, ICharacter& target) override;
+};
+
+class ShadowStep : public ISkill {
+public:
+    static constexpr int ENERGY_COST = 25;
+    ShadowStep();
+    bool canExecute(const ICharacter& caster) const override;
+    std::string getCostText() const override { return "25 能量"; }
+    std::string execute(ICharacter& caster, ICharacter& target) override;
+};
+
+class Eviscerate : public ISkill {
+public:
+    static constexpr int ENERGY_COST = 35;
+    Eviscerate();
+    bool canExecute(const ICharacter& caster) const override;
+    std::string getCostText() const override { return "35 能量+连击"; }
+    std::string execute(ICharacter& caster, ICharacter& target) override;
+};
+
+// ===== 圣骑士技能 =====
+class HammerOfJustice : public ISkill {
+public:
+    HammerOfJustice();
+    std::string execute(ICharacter& caster, ICharacter& target) override;
+};
+
+class HolyLight : public ISkill {
+public:
+    HolyLight();
+    std::string execute(ICharacter& caster, ICharacter& target) override;
+};
+
+class DivineBlessing : public ISkill {
+public:
+    DivineBlessing();
+    std::string execute(ICharacter& caster, ICharacter& target) override;
+};
+
+// ===== PvE 怪物 / 首领技能 =====
+class MonsterPowerStrike : public ISkill {
+public:
+    MonsterPowerStrike(const std::string& displayName, double multiplier, int cooldown);
+    std::string execute(ICharacter& caster, ICharacter& target) override;
+private:
+    double m_multiplier;
+};
+
+class LichSoulDrain : public ISkill {
+public:
+    LichSoulDrain();
+    std::string execute(ICharacter& caster, ICharacter& target) override;
+};
+
+class DragonFlameBreath : public ISkill {
+public:
+    DragonFlameBreath();
+    std::string execute(ICharacter& caster, ICharacter& target) override;
+};
+
 class Heal : public ISkill {
 public:
     Heal();
-    virtual std::string execute(ICharacter& caster, ICharacter& target) override;
+    std::string execute(ICharacter& caster, ICharacter& target) override;
 };

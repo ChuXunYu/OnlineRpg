@@ -25,7 +25,7 @@ if (-not (Test-Path "build")) {
 # 进入 build 目录
 Set-Location build
 
-# 配置项目
+# 配置项目 (MinGW Makefiles 为单配置生成器，产物输出在 build\bin\)
 Write-Host "[INFO] Configuring project with CMake..." -ForegroundColor Yellow
 cmake .. -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
 
@@ -37,7 +37,7 @@ if ($LASTEXITCODE -ne 0) {
 
 Write-Host ""
 Write-Host "[INFO] Building project..." -ForegroundColor Yellow
-cmake --build . --config Release
+cmake --build .
 
 if ($LASTEXITCODE -ne 0) {
     Write-Host "[ERROR] Build failed!" -ForegroundColor Red
@@ -48,12 +48,12 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host ""
 Write-Host "[SUCCESS] Build completed successfully!" -ForegroundColor Green
 Write-Host ""
-Write-Host "Executables are located in: build\bin\Release\" -ForegroundColor Cyan
+Write-Host "Executables are located in: build\bin\" -ForegroundColor Cyan
 Write-Host "  - server.exe" -ForegroundColor Cyan
 Write-Host "  - client.exe" -ForegroundColor Cyan
 Write-Host ""
 
 Set-Location ..
 
-Write-Host "To run the server: .\build\bin\Release\server.exe" -ForegroundColor Yellow
-Write-Host "To run the client: .\build\bin\Release\client.exe" -ForegroundColor Yellow
+Write-Host "To run the server: .\build\bin\server.exe" -ForegroundColor Yellow
+Write-Host "To run the client: .\build\bin\client.exe" -ForegroundColor Yellow

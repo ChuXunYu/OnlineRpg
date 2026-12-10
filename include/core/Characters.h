@@ -1,102 +1,118 @@
 #pragma once
 #include "ICharacter.h"
+#include <memory>
+#include <string>
 
 /**
- * @brief 战士职业
- * 
- * 技术点: 多态 (Polymorphism) - 继承和方法重写
- * 特点: 高生命值、高防御、物理攻击
+ * @brief 战士职业 (高生命/防御，怒气机制，低血量钢铁意志被动)
  */
 class Warrior : public ICharacter {
 private:
-    int m_rage;      // 怒气值 (战士特有资源)
-    int m_maxRage;   // 最大怒气值
+    int m_rage;
+    int m_maxRage;
 
 public:
-    /**
-     * @brief 构造函数
-     * @param name 角色名称
-     * @param level 等级
-     */
-    Warrior(const std::string& name, int level = 1);
+    explicit Warrior(const std::string& name, int level = 1);
+    ~Warrior() override = default;
 
-    /**
-     * @brief 析构函数
-     */
-    virtual ~Warrior() {}
+    void takeDamage(int damage) override;
+    int getDefense() const override;
+    std::string getResourceSummary() const override;
 
-    /**
-     * @brief 受到伤害 (重写) - 战士有格挡机制
-     */
-    virtual void takeDamage(int damage) override;
-
-    /**
-     * @brief 治疗 (重写)
-     */
-    virtual void heal(int amount) override;
-
-    /**
-     * @brief 获取怒气值
-     */
     int getRage() const { return m_rage; }
-
-    /**
-     * @brief 增加怒气值
-     */
+    int getMaxRage() const { return m_maxRage; }
     void addRage(int amount);
-
-    /**
-     * @brief 消耗怒气值
-     */
     bool consumeRage(int amount);
 };
 
 /**
- * @brief 法师职业
- * 
- * 技术点: 多态 (Polymorphism) - 继承和方法重写
- * 特点: 高魔法值、魔法攻击、低防御
+ * @brief 法师职业 (高魔攻/MP，奥术护盾，每回合魔力涌动回复 MP)
  */
 class Mage : public ICharacter {
 private:
-    int m_shield;    // 法力护盾
-    int m_maxShield; // 最大护盾值
+    int m_shield;
+    int m_maxShield;
 
 public:
-    /**
-     * @brief 构造函数
-     * @param name 角色名称
-     * @param level 等级
-     */
-    Mage(const std::string& name, int level = 1);
+    explicit Mage(const std::string& name, int level = 1);
+    ~Mage() override = default;
 
-    /**
-     * @brief 析构函数
-     */
-    virtual ~Mage() {}
+    void takeDamage(int damage) override;
+    std::string onTurnStartPassive() override;
+    std::string getResourceSummary() const override;
 
-    /**
-     * @brief 受到伤害 (重写) - 法师有法力护盾机制
-     */
-    virtual void takeDamage(int damage) override;
-
-    /**
-     * @brief 治疗 (重写)
-     */
-    virtual void heal(int amount) override;
-
-    /**
-     * @brief 获取护盾值
-     */
     int getShield() const { return m_shield; }
-
-    /**
-     * @brief 添加护盾
-     */
+    int getMaxShield() const { return m_maxShield; }
     void addShield(int amount);
-
-    /**
-     * @brief 重置护盾
-     */
     void resetShield();
 };
+
+/**
+ * @brief 刺客职业 (高暴击/闪避，能量与连击点爆发机制)
+ */
+class Assassin : public ICharacter {
+private:
+    int m_energy;
+    int m_maxEnergy;
+    int m_comboPoints;
+    int m_maxComboPoints;
+
+public:
+    explicit Assassin(const std::string& name, int level = 1);
+    ~Assassin() override = default;
+
+    void takeDamage(int damage) override;
+    std::string onTurnStartPassive() override;
+    std::string getResourceSummary() const override;
+
+    int getEnergy() const { return m_energy; }
+    int getMaxEnergy() const { return m_maxEnergy; }
+    void addEnergy(int amount);
+    bool consumeEnergy(int amount);
+
+    int getComboPoints() const { return m_comboPoints; }
+    void addComboPoint(int amount = 1);
+    int consumeAllComboPoints();
+};
+
+/**
+ * @brief 圣骑士职业 (均衡攻防、控制与治疗，施放技能触发圣光庇护回血)
+ */
+class Paladin : public ICharacter {
+public:
+    explicit Paladin(const std::string& name, int level = 1);
+    ~Paladin() override = default;
+
+    void takeDamage(int damage) override;
+    std::string onSkillUsed() override;
+    std::string getResourceSummary() const override;
+};
+
+/**
+ * @brief PvE 怪物 / 首领 (带智能回合 AI)
+ */
+class Monster : public ICharacter {
+private:
+    std::string m_dungeonId;
+    bool m_isBoss;
+    bool m_enraged;
+
+public:
+    Monster(const std::string& dungeonId, const std::string& name, int level, bool isBoss);
+    ~Monster() override = default;
+
+    void takeDamage(int damage) override;
+    std::string onTurnStartPassive() override;
+    std::string getResourceSummary() const override;
+
+    int chooseAiSkillIndex(const ICharacter& opponent) const;
+    const std::string& getDungeonId() const { return m_dungeonId; }
+    bool isBoss() const { return m_isBoss; }
+};
+
+// 角色工厂函数
+std::shared_ptr<ICharacter> createCharacterByClass(const std::string& className,
+                                                   const std::string& name,
+                                                   int level = 1);
+std::shared_ptr<Monster> createDungeonMonster(const std::string& dungeonId);
+bool isValidPlayerClass(const std::string& className);

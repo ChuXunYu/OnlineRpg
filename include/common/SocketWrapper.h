@@ -1,5 +1,7 @@
 #pragma once
 #include <string>
+#include <atomic>
+#include <cstddef>
 
 #ifdef _WIN32
     #include <winsock2.h>
@@ -23,14 +25,17 @@
 
 /**
  * @brief Socket 封装类
- * 
+ *
  * 技术点: 网络编程 (Network Programming) - 原生 Socket API 封装
  * 跨平台支持: Windows (Winsock) 和 Linux (POSIX Sockets)
  */
 class SocketWrapper {
+public:
+    static constexpr size_t MAX_LINE_LENGTH = 8192;
+
 private:
     SocketFd m_socket;
-    bool m_isValid;
+    std::atomic<bool> m_isValid;
 
 public:
     /**
@@ -78,6 +83,13 @@ public:
     bool listen(int backlog = 10);
 
     /**
+     * @brief 等待 socket 可读 (用于支持带超时的 accept/recv)
+     * @param timeoutMs 超时毫秒数
+     * @return 1 表示可读，0 表示超时，-1 表示错误
+     */
+    int waitReadable(int timeoutMs) const;
+
+    /**
      * @brief 接受客户端连接
      */
     SocketFd accept(std::string& clientAddress, int& clientPort);
@@ -88,12 +100,12 @@ public:
     bool connect(const std::string& address, int port);
 
     /**
-     * @brief 发送数据
+     * @brief 完整发送数据 (处理部分发送并避免 SIGPIPE)
      */
     int send(const char* data, int length);
 
     /**
-     * @brief 发送字符串
+     * @brief 完整发送字符串
      */
     int send(const std::string& message);
 
@@ -103,7 +115,15 @@ public:
     int recv(char* buffer, int length);
 
     /**
-     * @brief 接收一行数据 (以 \n 结尾)
+     * @brief 接收一行数据 (以 \n 结尾，带长度上限，可区分空行与断连)
+     * @param outLine 输出行内容 (不含 \r\n)
+     * @param maxLength 单行最大字节数
+     * @return true 成功读取一行，false 对端关闭、出错或超长
+     */
+    bool recvLine(std::string& outLine, size_t maxLength = MAX_LINE_LENGTH);
+
+    /**
+     * @brief 接收一行数据 (兼容旧接口)
      */
     std::string recvLine();
 
@@ -118,6 +138,11 @@ public:
     bool setReuseAddr(bool reuse);
 
     /**
+     * @brief 关闭读写通道以唤醒阻塞中的 accept/recv
+     */
+    void shutdown();
+
+    /**
      * @brief 关闭 Socket
      */
     void close();
@@ -125,7 +150,7 @@ public:
     /**
      * @brief 检查 Socket 是否有效
      */
-    bool isValid() const { return m_isValid; }
+    bool isValid() const { return m_isValid.load(); }
 
     /**
      * @brief 获取原始 Socket 描述符
